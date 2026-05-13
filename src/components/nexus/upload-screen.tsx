@@ -1,129 +1,290 @@
 'use client'
 
-import React, { useState, useRef } from 'react'
+import React, { useState, useRef, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore } from '@/stores/app-store'
 import { BackIcon } from './nexus-icons'
 
+type UploadMode = 'post' | 'story'
+type PostType = 'image' | 'video' | 'text'
+
+const IMAGE_MAX_SIZE = 50 * 1024 * 1024   // 50 MB
+const VIDEO_MAX_SIZE = 100 * 1024 * 1024  // 100 MB
+const STORY_CAPTION_LIMIT = 100
+
+const SUGGESTED_HASHTAGS = [
+  '#nepal', '#nexus', '#photography', '#travel',
+  '#nature', '#vlog', '#music', '#art',
+]
+
+/* ------------------------------------------------------------------ */
+/*  uploadWithProgress – wraps XMLHttpRequest to expose upload %       */
+/* ------------------------------------------------------------------ */
+function uploadWithProgress(
+  url: string,
+  formData: FormData,
+  onProgress: (percent: number) => void,
+): Promise<{ ok: boolean; status: number; data: any }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+
+    xhr.upload.addEventListener('progress', (e) => {
+      if (e.lengthComputable) {
+        const pct = Math.round((e.loaded / e.total) * 100)
+        onProgress(pct)
+      }
+    })
+
+    xhr.addEventListener('load', () => {
+      let data: any
+      try { data = JSON.parse(xhr.responseText) } catch { data = {} }
+      resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data })
+    })
+
+    xhr.addEventListener('error', () => reject(new Error('Network error')))
+    xhr.addEventListener('abort', () => reject(new Error('Upload aborted')))
+
+    xhr.open('POST', url)
+    xhr.send(formData)
+  })
+}
+
+/* ------------------------------------------------------------------ */
+/*  Helper – format bytes                                             */
+/* ------------------------------------------------------------------ */
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+/* ------------------------------------------------------------------ */
+/*  Helper – format seconds → mm:ss                                   */
+/* ------------------------------------------------------------------ */
+function formatDuration(seconds: number): string {
+  const m = Math.floor(seconds / 60)
+  const s = Math.floor(seconds % 60)
+  return `${m}:${s.toString().padStart(2, '0')}`
+}
+
+/* ================================================================== */
+/*  UploadScreen                                                       */
+/* ================================================================== */
 export function UploadScreen() {
   const { user } = useAuthStore()
   const { navigateTo } = useAppStore()
+
+  /* ---- state ---- */
+  const [mode, setMode] = useState<UploadMode>('post')
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<string | null>(null)
+  const [postType, setPostType] = useState<PostType>('text')
   const [caption, setCaption] = useState('')
-  const [postType, setPostType] = useState<'image' | 'video' | 'text'>('text')
   const [uploading, setUploading] = useState(false)
+  const [uploadProgress, setUploadProgress] = useState(0)
   const [success, setSuccess] = useState(false)
   const [error, setError] = useState('')
+  const [videoDuration, setVideoDuration] = useState<number | null>(null)
+  const [videoPlaying, setVideoPlaying] = useState(false)
+
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selectedFile = e.target.files?.[0]
-    if (!selectedFile) return
+  /* ---- dismiss error after 5s ---- */
+  const showError = useCallback((msg: string) => {
+    if (errorTimerRef.current) clearTimeout(errorTimerRef.current)
+    setError(msg)
+    errorTimerRef.current = setTimeout(() => setError(''), 5000)
+  }, [])
 
-    setFile(selectedFile)
-    if (selectedFile.type.startsWith('image/')) {
-      setPostType('image')
-    } else if (selectedFile.type.startsWith('video/')) {
-      setPostType('video')
+  /* ---- clear all media state ---- */
+  const clearMedia = useCallback(() => {
+    setFile(null)
+    setPreview(null)
+    setPostType('text')
+    setVideoDuration(null)
+    setVideoPlaying(false)
+  }, [])
+
+  /* ---- validate & set file ---- */
+  const processFile = useCallback((selected: File) => {
+    const isImage = selected.type.startsWith('image/')
+    const isVideo = selected.type.startsWith('video/')
+
+    if (!isImage && !isVideo) {
+      showError('Unsupported file type. Please select an image or video.')
+      return
     }
+
+    if (isImage && selected.size > IMAGE_MAX_SIZE) {
+      showError(`Image too large (${formatBytes(selected.size)}). Max 50 MB.`)
+      return
+    }
+
+    if (isVideo && selected.size > VIDEO_MAX_SIZE) {
+      showError(`Video too large (${formatBytes(selected.size)}). Max 100 MB.`)
+      return
+    }
+
+    setFile(selected)
+    setPostType(isVideo ? 'video' : 'image')
+    setVideoDuration(null)
+    setVideoPlaying(false)
 
     const reader = new FileReader()
     reader.onloadend = () => setPreview(reader.result as string)
-    reader.readAsDataURL(selectedFile)
-  }
+    reader.readAsDataURL(selected)
+  }, [showError])
 
-  const handleDrop = (e: React.DragEvent) => {
+  /* ---- input change ---- */
+  const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = e.target.files?.[0]
+    if (selected) processFile(selected)
+  }, [processFile])
+
+  /* ---- drag & drop ---- */
+  const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault()
-    const droppedFile = e.dataTransfer.files[0]
-    if (!droppedFile) return
+    const dropped = e.dataTransfer.files[0]
+    if (dropped) processFile(dropped)
+  }, [processFile])
 
-    setFile(droppedFile)
-    if (droppedFile.type.startsWith('image/')) {
-      setPostType('image')
-    } else if (droppedFile.type.startsWith('video/')) {
-      setPostType('video')
+  /* ---- video metadata ---- */
+  const handleVideoLoaded = useCallback(() => {
+    if (videoRef.current && isFinite(videoRef.current.duration)) {
+      setVideoDuration(videoRef.current.duration)
     }
+  }, [])
 
-    const reader = new FileReader()
-    reader.onloadend = () => setPreview(reader.result as string)
-    reader.readAsDataURL(droppedFile)
-  }
+  const toggleVideoPlay = useCallback(() => {
+    if (!videoRef.current) return
+    if (videoRef.current.paused) {
+      videoRef.current.play()
+      setVideoPlaying(true)
+    } else {
+      videoRef.current.pause()
+      setVideoPlaying(false)
+    }
+  }, [])
 
-  const handleSubmit = async () => {
+  /* ---- submit ---- */
+  const handleSubmit = useCallback(async () => {
     if (!user) return
     setUploading(true)
+    setUploadProgress(0)
     setError('')
 
     try {
       let mediaUrl: string | null = null
 
+      /* upload media if present */
       if (file) {
         const formData = new FormData()
         formData.append('file', file)
         formData.append('userId', user.id)
         formData.append('bucket', postType === 'video' ? 'videos' : 'images')
 
-        const uploadRes = await fetch('/api/upload', {
-          method: 'POST',
-          body: formData,
+        const uploadRes = await uploadWithProgress('/api/upload', formData, (pct) => {
+          setUploadProgress(pct)
         })
-        const uploadData = await uploadRes.json()
 
         if (!uploadRes.ok) {
-          setError(uploadData.error || 'Upload failed')
+          showError(uploadRes.data?.error || 'Upload failed')
           return
         }
-        mediaUrl = uploadData.url
+        mediaUrl = uploadRes.data.url
       }
 
-      const postRes = await fetch('/api/posts', {
+      /* create post or story */
+      const endpoint = mode === 'story' ? '/api/stories' : '/api/posts'
+
+      const body: Record<string, any> = {
+        user_id: user.id,
+        media_url: mediaUrl,
+        caption: caption.trim() || null,
+        type: file ? postType : 'text',
+      }
+
+      if (mode === 'story') {
+        body.media_type = postType === 'video' ? 'video' : 'image'
+        if (videoDuration) body.duration = Math.ceil(videoDuration)
+      }
+
+      const createRes = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          user_id: user.id,
-          media_url: mediaUrl,
-          caption: caption.trim() || null,
-          type: file ? postType : 'text',
-        }),
+        body: JSON.stringify(body),
       })
 
-      if (!postRes.ok) {
-        const postData = await postRes.json()
-        setError(postData.error || 'Failed to create post')
+      if (!createRes.ok) {
+        const data = await createRes.json()
+        showError(data.error || `Failed to create ${mode}`)
         return
       }
 
+      /* success */
       setSuccess(true)
       setTimeout(() => {
-        setFile(null)
-        setPreview(null)
+        clearMedia()
         setCaption('')
-        setPostType('text')
+        setUploadProgress(0)
         setSuccess(false)
         navigateTo('home')
       }, 1500)
-    } catch (err) {
-      setError('Something went wrong. Please try again.')
+    } catch (err: any) {
+      showError(err?.message || 'Something went wrong. Please try again.')
     } finally {
       setUploading(false)
     }
-  }
+  }, [user, file, postType, caption, mode, videoDuration, showError, clearMedia, navigateTo])
 
-  const suggestedHashtags = ['#nepal', '#nexus', '#photography', '#travel', '#nature', '#vlog', '#music', '#art']
+  /* ---- derived ---- */
+  const canSubmit =
+    !uploading &&
+    ((mode === 'post' && (file || caption.trim())) || (mode === 'story' && file))
 
+  /* ================================================================ */
+  /*  RENDER                                                           */
+  /* ================================================================ */
   return (
-    <div className="min-h-[calc(100vh-8rem)] flex flex-col">
-      {/* Header */}
+    <div className="min-h-[calc(100vh-8rem)] flex flex-col bg-white">
+      {/* ---- Header ---- */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-neutral-100">
-        <button onClick={() => navigateTo('home')} className="p-1 hover:bg-neutral-100 rounded-full transition-colors">
+        <button
+          onClick={() => navigateTo('home')}
+          className="p-1 hover:bg-neutral-100 rounded-full transition-colors"
+          aria-label="Go back"
+        >
           <BackIcon className="w-5 h-5" />
         </button>
-        <h2 className="font-semibold text-sm">New Post</h2>
+        <h2 className="font-semibold text-sm">
+          {mode === 'post' ? 'New Post' : 'New Story'}
+        </h2>
         <div className="w-7" />
       </div>
 
+      {/* ---- Mode Tabs ---- */}
+      <div className="px-4 pt-3 pb-1">
+        <div className="flex bg-neutral-100 rounded-xl p-1">
+          {(['post', 'story'] as const).map((m) => (
+            <button
+              key={m}
+              onClick={() => { if (!uploading) setMode(m) }}
+              className={`flex-1 py-2 rounded-lg text-xs font-semibold transition-all ${
+                mode === m
+                  ? 'bg-white text-black shadow-sm'
+                  : 'text-neutral-400 hover:text-neutral-600'
+              }`}
+            >
+              {m === 'post' ? 'Post' : 'Story'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* ---- Body ---- */}
       <AnimatePresence mode="wait">
         {success ? (
           <motion.div
@@ -138,12 +299,22 @@ export function UploadScreen() {
               transition={{ type: 'spring', delay: 0.1 }}
               className="w-20 h-20 rounded-full bg-green-50 flex items-center justify-center mb-4"
             >
-              <svg className="w-10 h-10 text-green-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-                <polyline points="20 6 9 17 4 12"/>
+              <svg
+                className="w-10 h-10 text-green-500"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+              >
+                <polyline points="20 6 9 17 4 12" />
               </svg>
             </motion.div>
-            <h3 className="text-lg font-semibold">Post shared!</h3>
-            <p className="text-sm text-neutral-400 mt-1">Your post is now live</p>
+            <h3 className="text-lg font-semibold">
+              {mode === 'post' ? 'Post shared!' : 'Story shared!'}
+            </h3>
+            <p className="text-sm text-neutral-400 mt-1">
+              {mode === 'post' ? 'Your post is now live' : 'Your story is now live'}
+            </p>
           </motion.div>
         ) : (
           <motion.div
@@ -152,7 +323,7 @@ export function UploadScreen() {
             animate={{ opacity: 1 }}
             className="flex-1 p-4 space-y-4"
           >
-            {/* Media Preview / Upload Area */}
+            {/* ---- Media Preview / Upload Area ---- */}
             {preview ? (
               <motion.div
                 initial={{ opacity: 0, scale: 0.95 }}
@@ -160,31 +331,122 @@ export function UploadScreen() {
                 className="relative rounded-2xl overflow-hidden bg-neutral-100"
               >
                 {postType === 'video' ? (
-                  <video src={preview} controls playsInline className="w-full max-h-[300px] object-contain" />
+                  <div className="relative">
+                    <video
+                      ref={videoRef}
+                      src={preview}
+                      playsInline
+                      loop
+                      preload="metadata"
+                      onLoadedMetadata={handleVideoLoaded}
+                      onClick={toggleVideoPlay}
+                      className="w-full max-h-[300px] object-contain cursor-pointer"
+                    />
+
+                    {/* Play / Pause overlay */}
+                    <AnimatePresence>
+                      {!videoPlaying && (
+                        <motion.div
+                          initial={{ opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          exit={{ opacity: 0 }}
+                          onClick={toggleVideoPlay}
+                          className="absolute inset-0 flex items-center justify-center bg-black/20 cursor-pointer"
+                        >
+                          <div className="w-14 h-14 rounded-full bg-white/90 backdrop-blur-sm flex items-center justify-center shadow-lg">
+                            <svg
+                              className="w-6 h-6 text-black ml-0.5"
+                              viewBox="0 0 24 24"
+                              fill="currentColor"
+                            >
+                              <polygon points="5 3 19 12 5 21 5 3" />
+                            </svg>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+
+                    {/* Video info badge */}
+                    <div className="absolute bottom-3 left-3 flex gap-2">
+                      {videoDuration !== null && (
+                        <span className="px-2.5 py-1 bg-black/60 backdrop-blur-sm rounded-lg text-[11px] text-white font-medium">
+                          {formatDuration(videoDuration)}
+                        </span>
+                      )}
+                      {file && (
+                        <span className="px-2.5 py-1 bg-black/60 backdrop-blur-sm rounded-lg text-[11px] text-white font-medium">
+                          {formatBytes(file.size)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 ) : (
-                  <img src={preview} alt="Preview" className="w-full max-h-[300px] object-contain" />
+                  <img
+                    src={preview}
+                    alt="Preview"
+                    className="w-full max-h-[300px] object-contain"
+                  />
                 )}
+
+                {/* Remove button */}
                 <button
-                  onClick={() => { setFile(null); setPreview(null); setPostType('text') }}
-                  className="absolute top-3 right-3 w-8 h-8 bg-black/50 backdrop-blur-sm rounded-full flex items-center justify-center"
+                  onClick={clearMedia}
+                  className="absolute top-3 right-3 w-8 h-8 bg-black/50 backdrop-blur-sm rounded-full flex items-center justify-center hover:bg-black/70 transition-colors"
+                  aria-label="Remove media"
                 >
-                  <svg className="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-                    <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                  <svg
+                    className="w-4 h-4 text-white"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                  >
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
                   </svg>
                 </button>
+
+                {/* Image size badge */}
+                {postType === 'image' && file && (
+                  <div className="absolute bottom-3 left-3">
+                    <span className="px-2.5 py-1 bg-black/60 backdrop-blur-sm rounded-lg text-[11px] text-white font-medium">
+                      {formatBytes(file.size)}
+                    </span>
+                  </div>
+                )}
               </motion.div>
             ) : (
               <div
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={handleDrop}
                 onClick={() => fileInputRef.current?.click()}
-                className="border-2 border-dashed border-neutral-200 rounded-2xl p-8 flex flex-col items-center justify-center cursor-pointer hover:border-neutral-400 hover:bg-neutral-50 transition-all min-h-[200px]"
+                className="border-2 border-dashed border-neutral-200 rounded-2xl p-8 flex flex-col items-center justify-center cursor-pointer hover:border-neutral-400 hover:bg-neutral-50 transition-all min-h-[220px]"
               >
-                <svg className="w-12 h-12 text-neutral-300 mb-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1}>
-                  <rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>
+                <svg
+                  className="w-12 h-12 text-neutral-300 mb-3"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={1}
+                >
+                  <rect x="3" y="3" width="18" height="18" rx="2" />
+                  <circle cx="8.5" cy="8.5" r="1.5" />
+                  <polyline points="21 15 16 10 5 21" />
                 </svg>
-                <p className="text-sm font-medium text-neutral-600">Tap to upload</p>
-                <p className="text-xs text-neutral-400 mt-1">Photos and videos</p>
+                <p className="text-sm font-medium text-neutral-600">
+                  Tap to upload or drag &amp; drop
+                </p>
+                <p className="text-xs text-neutral-400 mt-1">
+                  Images &amp; Videos
+                </p>
+                <div className="flex gap-3 mt-3">
+                  <span className="text-[11px] text-neutral-400 bg-neutral-100 px-2 py-0.5 rounded-full">
+                    Images up to 50 MB
+                  </span>
+                  <span className="text-[11px] text-neutral-400 bg-neutral-100 px-2 py-0.5 rounded-full">
+                    Videos up to 100 MB
+                  </span>
+                </div>
               </div>
             )}
 
@@ -196,64 +458,148 @@ export function UploadScreen() {
               className="hidden"
             />
 
-            {/* Post Type Tabs */}
-            <div className="flex gap-2">
-              {(['image', 'video', 'text'] as const).map((type) => (
-                <button
-                  key={type}
-                  onClick={() => setPostType(type)}
-                  className={`px-4 py-2 rounded-lg text-xs font-medium transition-all ${
-                    postType === type
-                      ? 'bg-black text-white'
-                      : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
-                  }`}
+            {/* ---- Upload Progress ---- */}
+            <AnimatePresence>
+              {uploading && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  className="overflow-hidden"
                 >
-                  {type.charAt(0).toUpperCase() + type.slice(1)}
-                </button>
-              ))}
-            </div>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-neutral-500">
+                        {uploadProgress < 100 ? 'Uploading...' : 'Processing...'}
+                      </span>
+                      <span className="text-xs font-semibold text-black">
+                        {uploadProgress}%
+                      </span>
+                    </div>
+                    <div className="w-full h-2 bg-neutral-100 rounded-full overflow-hidden">
+                      <motion.div
+                        className="h-full bg-black rounded-full"
+                        initial={{ width: 0 }}
+                        animate={{ width: `${uploadProgress}%` }}
+                        transition={{ duration: 0.3, ease: 'easeOut' }}
+                      />
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
-            {/* Caption */}
-            <div>
-              <textarea
-                value={caption}
-                onChange={(e) => setCaption(e.target.value)}
-                placeholder="Write a caption..."
-                rows={3}
-                className="w-full px-4 py-3 rounded-xl border border-neutral-200 focus:border-black focus:ring-1 focus:ring-black outline-none transition-all text-sm resize-none bg-neutral-50 focus:bg-white"
-              />
-              <div className="flex gap-1.5 mt-2 flex-wrap">
-                {suggestedHashtags.map(tag => (
-                  <button
-                    key={tag}
-                    onClick={() => setCaption(prev => prev + (prev && !prev.endsWith(' ') ? ' ' : '') + tag + ' ')}
-                    className="px-2.5 py-1 bg-neutral-100 rounded-full text-xs text-neutral-600 hover:bg-neutral-200 transition-colors"
-                  >
-                    {tag}
-                  </button>
-                ))}
+            {/* ---- Mode-specific content ---- */}
+            {mode === 'post' ? (
+              /* ---- Post Mode ---- */
+              <>
+                {/* Caption */}
+                <div>
+                  <textarea
+                    value={caption}
+                    onChange={(e) => setCaption(e.target.value)}
+                    placeholder="Write a caption..."
+                    rows={3}
+                    disabled={uploading}
+                    className="w-full px-4 py-3 rounded-xl border border-neutral-200 focus:border-black focus:ring-1 focus:ring-black outline-none transition-all text-sm resize-none bg-neutral-50 focus:bg-white disabled:opacity-50"
+                  />
+                  <div className="flex gap-1.5 mt-2 flex-wrap">
+                    {SUGGESTED_HASHTAGS.map((tag) => (
+                      <button
+                        key={tag}
+                        onClick={() =>
+                          setCaption((prev) =>
+                            prev + (prev && !prev.endsWith(' ') ? ' ' : '') + tag + ' '
+                          )
+                        }
+                        disabled={uploading}
+                        className="px-2.5 py-1 bg-neutral-100 rounded-full text-xs text-neutral-600 hover:bg-neutral-200 transition-colors disabled:opacity-40"
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            ) : (
+              /* ---- Story Mode ---- */
+              <div>
+                <textarea
+                  value={caption}
+                  onChange={(e) => {
+                    if (e.target.value.length <= STORY_CAPTION_LIMIT) {
+                      setCaption(e.target.value)
+                    }
+                  }}
+                  placeholder="Add a caption (optional)..."
+                  rows={2}
+                  disabled={uploading}
+                  maxLength={STORY_CAPTION_LIMIT}
+                  className="w-full px-4 py-3 rounded-xl border border-neutral-200 focus:border-black focus:ring-1 focus:ring-black outline-none transition-all text-sm resize-none bg-neutral-50 focus:bg-white disabled:opacity-50"
+                />
+                <div className="flex justify-end mt-1">
+                  <span className="text-[11px] text-neutral-400">
+                    {caption.length}/{STORY_CAPTION_LIMIT}
+                  </span>
+                </div>
               </div>
-            </div>
-
-            {/* Error */}
-            {error && (
-              <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-red-500 text-xs text-center">
-                {error}
-              </motion.p>
             )}
 
-            {/* Submit */}
+            {/* ---- Error ---- */}
+            <AnimatePresence>
+              {error && (
+                <motion.div
+                  initial={{ opacity: 0, y: -8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  className="flex items-center gap-2 px-4 py-3 bg-red-50 border border-red-100 rounded-xl"
+                >
+                  <svg
+                    className="w-4 h-4 text-red-500 shrink-0"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                  >
+                    <circle cx="12" cy="12" r="10" />
+                    <line x1="12" y1="8" x2="12" y2="12" />
+                    <line x1="12" y1="16" x2="12.01" y2="16" />
+                  </svg>
+                  <span className="text-xs text-red-600 font-medium">{error}</span>
+                  <button
+                    onClick={() => setError('')}
+                    className="ml-auto p-0.5 hover:bg-red-100 rounded-full transition-colors"
+                    aria-label="Dismiss error"
+                  >
+                    <svg
+                      className="w-3.5 h-3.5 text-red-400"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                    >
+                      <line x1="18" y1="6" x2="6" y2="18" />
+                      <line x1="6" y1="6" x2="18" y2="18" />
+                    </svg>
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* ---- Submit ---- */}
             <button
               onClick={handleSubmit}
-              disabled={uploading || (!file && !caption.trim())}
+              disabled={!canSubmit}
               className="w-full py-3.5 bg-black text-white rounded-xl font-medium text-sm hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed transition-all active:scale-[0.98]"
             >
               {uploading ? (
                 <span className="flex items-center justify-center gap-2">
                   <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  Uploading...
+                  {uploadProgress < 100 ? `Uploading ${uploadProgress}%` : 'Processing...'}
                 </span>
-              ) : 'Share'}
+              ) : (
+                mode === 'post' ? 'Share' : 'Share Story'
+              )}
             </button>
           </motion.div>
         )}

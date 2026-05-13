@@ -6,6 +6,8 @@ import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore } from '@/stores/app-store'
 import { HeartIcon, CommentIcon, ShareIcon, BookmarkIcon, MoreIcon, NexusLogo } from './nexus-icons'
 import { supabase } from '@/lib/supabase'
+import { StoryGroup } from '@/types'
+import { StoryViewer } from './story-viewer'
 
 interface Post {
   id: string
@@ -213,9 +215,26 @@ function CommentsDialog({ postId, onClose }: { postId: string; onClose: () => vo
   )
 }
 
-function StoriesBar({ posts, isAuthenticated }: { posts: Post[]; isAuthenticated: boolean }) {
+function StoriesBar({ isAuthenticated, onOpenStory }: { posts: Post[]; isAuthenticated: boolean; onOpenStory: (groups: StoryGroup[], index: number) => void }) {
   const { navigateTo } = useAppStore()
-  const { setAuthView } = useAuthStore()
+  const { user, setAuthView } = useAuthStore()
+  const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    if (!isAuthenticated) { setLoading(false); return }
+    fetchStories()
+  }, [isAuthenticated])
+
+  const fetchStories = async () => {
+    try {
+      const res = await fetch(`/api/stories?userId=${user?.id || ''}`)
+      const data = await res.json()
+      if (res.ok) setStoryGroups(data.storyGroups || [])
+    } catch {} finally {
+      setLoading(false)
+    }
+  }
 
   if (!isAuthenticated) {
     return (
@@ -236,38 +255,81 @@ function StoriesBar({ posts, isAuthenticated }: { posts: Post[]; isAuthenticated
   }
 
   return (
-    <div className="flex items-center gap-4 px-4 py-3 overflow-x-auto border-b border-neutral-100 scrollbar-hide">
+    <div className="flex items-center gap-3 px-4 py-3 overflow-x-auto border-b border-neutral-100 scrollbar-hide">
+      {/* Your Story - Add */}
       <button
-        onClick={() => navigateTo('upload')}
+        onClick={() => navigateTo('story-create')}
         className="flex-shrink-0 flex flex-col items-center gap-1"
       >
-        <div className="w-14 h-14 rounded-full bg-neutral-100 flex items-center justify-center border-2 border-dashed border-neutral-300">
-          <svg className="w-6 h-6 text-neutral-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
-            <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
-          </svg>
+        <div className="relative w-14 h-14">
+          <div className="w-14 h-14 rounded-full bg-neutral-100 overflow-hidden">
+            {user?.profile_image ? (
+              <img src={user.profile_image} alt="" className="w-full h-full object-cover" />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center">
+                <span className="text-sm text-neutral-500">{user?.username?.[0]?.toUpperCase()}</span>
+              </div>
+            )}
+          </div>
+          <div className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-black rounded-full border-2 border-white flex items-center justify-center">
+            <svg className="w-3 h-3 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={3}>
+              <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+          </div>
         </div>
         <span className="text-[10px] text-neutral-500">Your story</span>
       </button>
-      {posts.slice(0, 8).map((post) => (
-        <button
-          key={post.id}
-          onClick={() => navigateTo('user-profile', { userId: post.user_id })}
-          className="flex-shrink-0 flex flex-col items-center gap-1"
-        >
-          <div className="w-14 h-14 rounded-full p-[2px] bg-gradient-to-br from-neutral-800 to-neutral-400">
-            <div className="w-full h-full rounded-full bg-white p-[2px] overflow-hidden">
-              {post.user?.profile_image ? (
-                <img src={post.user.profile_image} alt="" className="w-full h-full object-cover rounded-full" />
-              ) : (
-                <div className="w-full h-full bg-neutral-200 rounded-full flex items-center justify-center">
-                  <span className="text-xs text-neutral-500">{post.user?.username?.[0]?.toUpperCase()}</span>
-                </div>
-              )}
-            </div>
+
+      {/* Story groups from other users */}
+      {loading ? (
+        // Skeleton
+        Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="flex-shrink-0 flex flex-col items-center gap-1">
+            <div className="w-14 h-14 rounded-full bg-neutral-100 animate-pulse" />
+            <div className="w-10 h-2 bg-neutral-100 rounded animate-pulse" />
           </div>
-          <span className="text-[10px] text-neutral-500 max-w-[60px] truncate">{post.user?.username}</span>
-        </button>
-      ))}
+        ))
+      ) : storyGroups.filter(g => g.user.id !== user?.id).length === 0 ? (
+        // No stories yet - show placeholder avatars
+        Array.from({ length: 3 }).map((_, i) => (
+          <div key={i} className="flex-shrink-0 flex flex-col items-center gap-1 opacity-30">
+            <div className="w-14 h-14 rounded-full bg-neutral-200 flex items-center justify-center">
+              <svg className="w-6 h-6 text-neutral-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1}>
+                <rect x="2" y="2" width="20" height="20" rx="4" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            </div>
+            <span className="text-[10px] text-neutral-300">---</span>
+          </div>
+        ))
+      ) : (
+        storyGroups
+          .filter(g => g.user.id !== user?.id)
+          .map((group, idx) => (
+            <button
+              key={group.user.id}
+              onClick={() => onOpenStory(storyGroups, storyGroups.findIndex(g => g.user.id === group.user.id))}
+              className="flex-shrink-0 flex flex-col items-center gap-1"
+            >
+              <div className={`w-14 h-14 rounded-full p-[2px] ${group.has_unviewed ? 'bg-gradient-to-br from-neutral-800 via-neutral-600 to-neutral-400' : 'bg-neutral-200'}`}>
+                <div className="w-full h-full rounded-full bg-white p-[2px] overflow-hidden">
+                  {group.user.profile_image ? (
+                    <img src={group.user.profile_image} alt="" className="w-full h-full object-cover rounded-full" />
+                  ) : (
+                    <div className="w-full h-full bg-neutral-200 rounded-full flex items-center justify-center">
+                      <span className="text-xs text-neutral-500">{group.user.username?.[0]?.toUpperCase()}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+              <span className="text-[10px] text-neutral-500 max-w-[60px] truncate">{group.user.username}</span>
+              {/* Show music note if any story has music */}
+              {group.stories.some(s => s.music_title) && (
+                <span className="text-[8px] text-neutral-400">♪</span>
+              )}
+            </button>
+          ))
+      )}
     </div>
   )
 }
@@ -458,10 +520,17 @@ export function HomeFeed() {
   const [hasMore, setHasMore] = useState(true)
   const [commentPostId, setCommentPostId] = useState<string | null>(null)
   const [isRefreshing, setIsRefreshing] = useState(false)
+  const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([])
+  const [viewingStoryIndex, setViewingStoryIndex] = useState<number | null>(null)
   const observerRef = useRef<IntersectionObserver | null>(null)
   const loadMoreRef = useRef<HTMLDivElement | null>(null)
   const touchStartY = useRef<number | null>(null)
   const [pullDistance, setPullDistance] = useState(0)
+
+  const handleOpenStory = useCallback((groups: StoryGroup[], index: number) => {
+    setStoryGroups(groups)
+    setViewingStoryIndex(index)
+  }, [])
 
   const fetchPosts = useCallback(async (pageNum: number, append = false) => {
     if (append) setLoadingMore(true)
@@ -636,7 +705,7 @@ export function HomeFeed() {
   return (
     <div className="pb-4">
       {/* Stories / Quick Actions Bar */}
-      <StoriesBar posts={posts} isAuthenticated={isAuthenticated} />
+      <StoriesBar posts={posts} isAuthenticated={isAuthenticated} onOpenStory={handleOpenStory} />
 
       {/* Pull to refresh indicator */}
       <AnimatePresence>
@@ -702,6 +771,17 @@ export function HomeFeed() {
       <AnimatePresence>
         {commentPostId && (
           <CommentsDialog postId={commentPostId} onClose={() => setCommentPostId(null)} />
+        )}
+      </AnimatePresence>
+
+      {/* Story Viewer */}
+      <AnimatePresence>
+        {viewingStoryIndex !== null && storyGroups.length > 0 && (
+          <StoryViewer
+            storyGroups={storyGroups}
+            initialGroupIndex={viewingStoryIndex}
+            onClose={() => { setViewingStoryIndex(null); setStoryGroups([]) }}
+          />
         )}
       </AnimatePresence>
     </div>

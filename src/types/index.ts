@@ -79,4 +79,38 @@ export interface ChatUser {
   unreadCount: number
 }
 
-export type AppPage = 'home' | 'reels' | 'upload' | 'notifications' | 'profile' | 'search' | 'messages' | 'settings' | 'admin' | 'post-detail' | 'user-profile' | 'edit-profile' | 'comments' | 'setup'
+// Story types - Instagram-like
+export interface Story {
+  id: string
+  user_id: string
+  media_url: string
+  media_type: 'image' | 'video'
+  caption: string | null
+  music_title: string | null
+  music_artist: string | null
+  music_url: string | null
+  music_thumbnail: string | null
+  duration: number // seconds, default 5 for images
+  created_at: string
+  expires_at: string
+  user?: UserProfile
+  reactions?: StoryReaction[]
+  is_viewed?: boolean
+}
+
+export interface StoryReaction {
+  id: string
+  story_id: string
+  user_id: string
+  emoji: string
+  created_at: string
+  user?: UserProfile
+}
+
+export interface StoryGroup {
+  user: UserProfile
+  stories: Story[]
+  has_unviewed: boolean
+}
+
+export type AppPage = 'home' | 'reels' | 'upload' | 'notifications' | 'profile' | 'search' | 'messages' | 'settings' | 'admin' | 'post-detail' | 'user-profile' | 'edit-profile' | 'comments' | 'setup' | 'story-create' | 'story-view'

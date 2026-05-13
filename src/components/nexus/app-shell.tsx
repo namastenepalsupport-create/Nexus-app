@@ -18,6 +18,7 @@ import { SetupScreen } from './setup-screen'
 import { SplashScreen } from './splash-screen'
 import { LoginScreen } from './login-screen'
 import { RegisterScreen } from './register-screen'
+import { StoryCreateScreen } from './story-create-screen'
 
 const navItems = [
   { id: 'home' as const, icon: HomeIcon, label: 'Home' },
@@ -126,6 +127,7 @@ export function AppShell() {
       case 'home': return <HomeFeed />
       case 'search': return <SearchScreen />
       case 'upload': return isAuthenticated ? <UploadScreen /> : <HomeFeed />
+      case 'story-create': return isAuthenticated ? <StoryCreateScreen /> : <HomeFeed />
       case 'reels': return <ReelsScreen />
       case 'notifications': return isAuthenticated ? <NotificationsScreen /> : <HomeFeed />
       case 'profile': return <ProfileScreen />

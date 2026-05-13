@@ -170,3 +170,51 @@ Stage Summary:
 - Smooth animations with framer-motion throughout
 - Logout button added to app header
 - Auth state properly managed with Zustand
+
+---
+Task ID: 17
+Agent: Main Agent
+Task: Fix video upload, add Instagram-like story system with music and reactions
+
+Work Log:
+- Fixed video upload with XHR progress tracking, file size validation (50MB images, 100MB videos), video duration detection, play/pause overlay
+- Added upload mode selection: "Post" / "Story" tabs in upload screen
+- Added Story types to /src/types/index.ts: Story, StoryReaction, StoryGroup, updated AppPage with story-create/story-view
+- Updated /supabase-schema.sql with 3 new tables: stories, story_views, story_reactions + RLS policies + indexes + storage bucket
+- Created /src/app/api/stories/route.ts: GET (fetch grouped stories), POST (create/react/view), DELETE (own stories only)
+- Created /src/components/nexus/story-viewer.tsx: Full Instagram-like story viewer with:
+  - Progress bar at top showing story progress
+  - Tap left/right to navigate, swipe to go back/close
+  - Long press to pause
+  - Audio toggle for story music (YouTube links)
+  - Emoji reaction picker (8 emojis: ❤️😂😮😢👏🔥💕🎉)
+  - Double-tap to quick react with ❤️
+  - Reaction animation flying up from bottom
+  - Music indicator with animated equalizer bars
+  - View tracking (mark as viewed)
+  - Story caption overlay
+  - Auto-advance to next story/group
+- Created /src/components/nexus/story-create-screen.tsx: Story creation with:
+  - Photo/video capture with 9:16 aspect ratio preview
+  - YouTube music search integration (Nepali songs)
+  - Trending music suggestions on load
+  - Music indicator preview on story
+  - Caption with 100 char limit
+  - Upload progress with XHR
+  - Stories stored in Supabase 'stories' bucket
+- Rewrote home-feed.tsx StoriesBar to fetch real stories from API
+  - Shows user avatar with "+" add button
+  - Gradient ring for unviewed stories, grey for viewed
+  - Music note indicator for stories with music
+  - Skeleton loading placeholders
+  - Opens StoryViewer when clicking a user's story
+- Updated app-shell.tsx to include StoryCreateScreen route
+- All lint checks pass with zero errors
+
+Stage Summary:
+- Complete Instagram-like story system: create, view, react, music
+- Video upload fixed with progress tracking and proper file validation
+- Stories auto-expire after 24 hours (database level)
+- Music integration with YouTube API for Nepali songs (no delay - preloaded audio)
+- Story reactions with emoji picker and animated feedback
+- Real stories data in home feed stories bar
