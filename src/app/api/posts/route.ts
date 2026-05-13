@@ -1,0 +1,115 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { createClient } from '@supabase/supabase-js'
+
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
+const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+
+// GET /api/posts - Get feed posts
+export async function GET(req: NextRequest) {
+  try {
+    const supabase = createClient(supabaseUrl, serviceKey)
+    const searchParams = req.nextUrl.searchParams
+    const page = parseInt(searchParams.get('page') || '0')
+    const limit = parseInt(searchParams.get('limit') || '10')
+    const userId = searchParams.get('userId')
+    const type = searchParams.get('type')
+
+    let query = supabase
+      .from('posts')
+      .select(`
+        *,
+        user:profiles(id, username, profile_image, bio),
+        likes(user_id)
+      `)
+      .order('created_at', { ascending: false })
+      .range(page * limit, (page + 1) * limit - 1)
+
+    if (type) {
+      query = query.eq('type', type)
+    }
+
+    const { data: posts, error } = await query
+
+    if (error) {
+      // Return empty array if table doesn't exist yet
+      if (error.message?.includes('does not exist') || error.code === '42P01') {
+        return NextResponse.json({ posts: [], setup_needed: true })
+      }
+      return NextResponse.json({ posts: [] })
+    }
+
+    // Transform posts to include is_liked flag
+    const transformedPosts = posts?.map(post => ({
+      ...post,
+      is_liked: userId ? post.likes?.some((like: any) => like.user_id === userId) : false,
+      likes: undefined,
+    })) || []
+
+    return NextResponse.json({ posts: transformedPosts })
+  } catch (error) {
+    console.error('Get posts error:', error)
+    return NextResponse.json({ error: 'Failed to fetch posts' }, { status: 500 })
+  }
+}
+
+// POST /api/posts - Create a new post
+export async function POST(req: NextRequest) {
+  try {
+    const supabase = createClient(supabaseUrl, serviceKey)
+    const { user_id, media_url, caption, type } = await req.json()
+
+    if (!user_id) {
+      return NextResponse.json({ error: 'User ID is required' }, { status: 400 })
+    }
+
+    const { data: post, error } = await supabase
+      .from('posts')
+      .insert({
+        user_id,
+        media_url,
+        caption,
+        type: type || 'text',
+      })
+      .select(`
+        *,
+        user:profiles(id, username, profile_image)
+      `)
+      .single()
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 400 })
+    }
+
+    return NextResponse.json({ post })
+  } catch (error) {
+    console.error('Create post error:', error)
+    return NextResponse.json({ error: 'Failed to create post' }, { status: 500 })
+  }
+}
+
+// DELETE /api/posts - Delete a post
+export async function DELETE(req: NextRequest) {
+  try {
+    const supabase = createClient(supabaseUrl, serviceKey)
+    const { postId, userId } = await req.json()
+
+    if (!postId || !userId) {
+      return NextResponse.json({ error: 'Post ID and User ID are required' }, { status: 400 })
+    }
+
+    const { error } = await supabase
+      .from('posts')
+      .delete()
+      .eq('id', postId)
+      .eq('user_id', userId)
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 400 })
+    }
+
+    return NextResponse.json({ message: 'Post deleted' })
+  } catch (error) {
+    console.error('Delete post error:', error)
+    return NextResponse.json({ error: 'Failed to delete post' }, { status: 500 })
+  }
+}
