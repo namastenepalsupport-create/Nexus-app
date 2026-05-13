@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
       .from('stories')
       .select(`
         *,
-        user:profiles(id, username, profile_image, display_name)
+        user:profiles(id, username, profile_image, full_name)
       `)
       .gt('expires_at', new Date().toISOString())
       .order('created_at', { ascending: false })
@@ -237,7 +237,7 @@ export async function POST(req: NextRequest) {
       })
       .select(`
         *,
-        user:profiles(id, username, profile_image, display_name)
+        user:profiles(id, username, profile_image, full_name)
       `)
       .single()
 
