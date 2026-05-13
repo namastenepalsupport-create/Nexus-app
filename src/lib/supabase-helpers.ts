@@ -78,6 +78,74 @@ export interface Profile {
 // SQL Schema — Core Tables (profiles, posts, comments, likes, etc.)
 // ---------------------------------------------------------------------------
 
+const MIGRATION_SQL = `
+-- Drop tables with incompatible old schemas (children first)
+DROP TABLE IF EXISTS public.message_reactions CASCADE;
+DROP TABLE IF EXISTS public.messages CASCADE;
+DROP TABLE IF EXISTS public.conversation_participants CASCADE;
+DROP TABLE IF EXISTS public.conversations CASCADE;
+DROP TABLE IF EXISTS public.story_highlight_items CASCADE;
+DROP TABLE IF EXISTS public.story_highlights CASCADE;
+DROP TABLE IF EXISTS public.story_reactions CASCADE;
+DROP TABLE IF EXISTS public.story_views CASCADE;
+DROP TABLE IF EXISTS public.stories CASCADE;
+DROP TABLE IF EXISTS public.reel_comments CASCADE;
+DROP TABLE IF EXISTS public.reel_likes CASCADE;
+DROP TABLE IF EXISTS public.reels CASCADE;
+DROP TABLE IF EXISTS public.reports CASCADE;
+DROP TABLE IF EXISTS public.user_sessions CASCADE;
+DROP TABLE IF EXISTS public.blocks CASCADE;
+DROP TABLE IF EXISTS public.mutes CASCADE;
+DROP TABLE IF EXISTS public.comment_likes CASCADE;
+DROP TABLE IF EXISTS public.post_tags CASCADE;
+DROP TABLE IF EXISTS public.post_media CASCADE;
+DROP TABLE IF EXISTS public.saved_posts CASCADE;
+DROP TABLE IF EXISTS public.notifications CASCADE;
+DROP TABLE IF EXISTS public.likes CASCADE;
+DROP TABLE IF EXISTS public.comments CASCADE;
+DROP TABLE IF EXISTS public.follows CASCADE;
+DROP TABLE IF EXISTS public.posts CASCADE;
+
+-- Alter profiles table to add new columns (keep data)
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='full_name') THEN
+    ALTER TABLE public.profiles ADD COLUMN full_name TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='website') THEN
+    ALTER TABLE public.profiles ADD COLUMN website TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='phone') THEN
+    ALTER TABLE public.profiles ADD COLUMN phone TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='gender') THEN
+    ALTER TABLE public.profiles ADD COLUMN gender TEXT CHECK (gender IN ('male', 'female', 'other', 'prefer_not_to_say'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='date_of_birth') THEN
+    ALTER TABLE public.profiles ADD COLUMN date_of_birth DATE;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='is_verified') THEN
+    ALTER TABLE public.profiles ADD COLUMN is_verified BOOLEAN DEFAULT FALSE;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='is_private') THEN
+    ALTER TABLE public.profiles ADD COLUMN is_private BOOLEAN DEFAULT FALSE;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='posts_count') THEN
+    ALTER TABLE public.profiles ADD COLUMN posts_count INTEGER DEFAULT 0;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='onesignal_player_id') THEN
+    ALTER TABLE public.profiles ADD COLUMN onesignal_player_id TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='last_seen') THEN
+    ALTER TABLE public.profiles ADD COLUMN last_seen TIMESTAMPTZ DEFAULT NOW();
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='updated_at') THEN
+    ALTER TABLE public.profiles ADD COLUMN updated_at TIMESTAMPTZ DEFAULT NOW();
+  END IF;
+END;
+$$;
+`
+
 const TABLES_SQL = `
 -- Profiles table (extends Supabase auth.users)
 CREATE TABLE IF NOT EXISTS public.profiles (
@@ -1188,7 +1256,7 @@ export class SupabaseSetup {
   // -----------------------------------------------------------------------
 
   getSchemaSQL(): string {
-    return [TABLES_SQL, STORIES_SQL, RLS_SQL, TRIGGERS_SQL, INDEXES_SQL, REALTIME_SQL, STORAGE_SQL].join('\n')
+    return [MIGRATION_SQL, TABLES_SQL, STORIES_SQL, RLS_SQL, TRIGGERS_SQL, INDEXES_SQL, REALTIME_SQL, STORAGE_SQL].join('\n')
   }
 
   // -----------------------------------------------------------------------
@@ -1259,6 +1327,7 @@ export class SupabaseSetup {
       return result
     }
 
+    const migration = await runStep('Migration', MIGRATION_SQL)
     const tables = await runStep('Tables', TABLES_SQL)
     const stories = await runStep('Stories', STORIES_SQL)
     const rls = await runStep('RLS', RLS_SQL)
@@ -1267,12 +1336,12 @@ export class SupabaseSetup {
     const realtime = await runStep('Realtime', REALTIME_SQL)
     const storage = await runStep('Storage', STORAGE_SQL)
 
-    const successCount = [tables, stories, rls, triggers, indexes, realtime, storage].filter(
+    const successCount = [migration, tables, stories, rls, triggers, indexes, realtime, storage].filter(
       (r) => r.success
     ).length
 
     const overall: SetupResult['overall'] =
-      successCount === 7 ? 'success' : successCount === 0 ? 'failed' : 'partial'
+      successCount === 8 ? 'success' : successCount === 0 ? 'failed' : 'partial'
 
     return { tables, stories, rls, triggers, indexes, realtime, storage, overall, errors }
   }

@@ -8,6 +8,80 @@
 
 
 -- ╔═══════════════════════════════════════════════════════════════════════════╗
+-- ║  MIGRATION — Drop tables with incompatible old schemas                   ║
+-- ║  These tables existed before but have different column structures.       ║
+-- ║  Must DROP first so CREATE TABLE can rebuild them properly.              ║
+-- ╚═══════════════════════════════════════════════════════════════════════════╝
+
+-- Drop in dependency order (children first, then parents)
+DROP TABLE IF EXISTS public.message_reactions CASCADE;
+DROP TABLE IF EXISTS public.messages CASCADE;
+DROP TABLE IF EXISTS public.conversation_participants CASCADE;
+DROP TABLE IF EXISTS public.conversations CASCADE;
+DROP TABLE IF EXISTS public.story_highlight_items CASCADE;
+DROP TABLE IF EXISTS public.story_highlights CASCADE;
+DROP TABLE IF EXISTS public.story_reactions CASCADE;
+DROP TABLE IF EXISTS public.story_views CASCADE;
+DROP TABLE IF EXISTS public.stories CASCADE;
+DROP TABLE IF EXISTS public.reel_comments CASCADE;
+DROP TABLE IF EXISTS public.reel_likes CASCADE;
+DROP TABLE IF EXISTS public.reels CASCADE;
+DROP TABLE IF EXISTS public.reports CASCADE;
+DROP TABLE IF EXISTS public.user_sessions CASCADE;
+DROP TABLE IF EXISTS public.blocks CASCADE;
+DROP TABLE IF EXISTS public.mutes CASCADE;
+DROP TABLE IF EXISTS public.comment_likes CASCADE;
+DROP TABLE IF EXISTS public.post_tags CASCADE;
+DROP TABLE IF EXISTS public.post_media CASCADE;
+DROP TABLE IF EXISTS public.saved_posts CASCADE;
+DROP TABLE IF EXISTS public.notifications CASCADE;
+DROP TABLE IF EXISTS public.likes CASCADE;
+DROP TABLE IF EXISTS public.comments CASCADE;
+DROP TABLE IF EXISTS public.follows CASCADE;
+DROP TABLE IF EXISTS public.posts CASCADE;
+
+-- Alter profiles table to add new columns (keep data — profiles is the parent)
+DO $$
+BEGIN
+  -- Add new columns if they don't exist
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='full_name') THEN
+    ALTER TABLE public.profiles ADD COLUMN full_name TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='website') THEN
+    ALTER TABLE public.profiles ADD COLUMN website TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='phone') THEN
+    ALTER TABLE public.profiles ADD COLUMN phone TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='gender') THEN
+    ALTER TABLE public.profiles ADD COLUMN gender TEXT CHECK (gender IN ('male', 'female', 'other', 'prefer_not_to_say'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='date_of_birth') THEN
+    ALTER TABLE public.profiles ADD COLUMN date_of_birth DATE;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='is_verified') THEN
+    ALTER TABLE public.profiles ADD COLUMN is_verified BOOLEAN DEFAULT FALSE;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='is_private') THEN
+    ALTER TABLE public.profiles ADD COLUMN is_private BOOLEAN DEFAULT FALSE;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='posts_count') THEN
+    ALTER TABLE public.profiles ADD COLUMN posts_count INTEGER DEFAULT 0;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='onesignal_player_id') THEN
+    ALTER TABLE public.profiles ADD COLUMN onesignal_player_id TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='last_seen') THEN
+    ALTER TABLE public.profiles ADD COLUMN last_seen TIMESTAMPTZ DEFAULT NOW();
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='profiles' AND column_name='updated_at') THEN
+    ALTER TABLE public.profiles ADD COLUMN updated_at TIMESTAMPTZ DEFAULT NOW();
+  END IF;
+END;
+$$;
+
+
+-- ╔═══════════════════════════════════════════════════════════════════════════╗
 -- ║  TABLES                                                                  ║
 -- ╚═══════════════════════════════════════════════════════════════════════════╝
 
