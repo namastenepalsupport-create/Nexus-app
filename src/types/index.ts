@@ -79,4 +79,4 @@ export interface ChatUser {
   unreadCount: number
 }
 
-export type AppPage = 'home' | 'reels' | 'upload' | 'notifications' | 'profile' | 'search' | 'messages' | 'settings' | 'admin' | 'post-detail' | 'user-profile' | 'edit-profile' | 'comments'
+export type AppPage = 'home' | 'reels' | 'upload' | 'notifications' | 'profile' | 'search' | 'messages' | 'settings' | 'admin' | 'post-detail' | 'user-profile' | 'edit-profile' | 'comments' | 'setup'

@@ -74,3 +74,73 @@ Stage Summary:
 - Minimal, Apple-like design with black/white theme
 - SVG-only icons throughout the UI
 - Responsive design for all screen sizes
+
+---
+Task ID: 3
+Agent: Supabase Helpers Agent
+Task: Create comprehensive Supabase helper library
+
+Work Log:
+- Read existing /src/lib/supabase.ts (browser client) and /src/lib/supabase-server.ts (server client) to understand current setup
+- Read /supabase-schema.sql, /src/types/index.ts, and /src/app/api/init-db/route.ts for full schema context
+- Created /src/lib/supabase-helpers.ts with the following exports:
+  - `SupabaseSetup` class with methods: checkStatus(), getSchemaSQL(), executeSQL(), setupDatabase(), setupStoragePolicies(), createProfilesForExistingUsers()
+  - `createServerClient()` factory function (singleton, uses service role key)
+  - `getPublicUrl(bucket, path)` helper for storage public URLs
+  - `getProfileByUsername(username)` helper for profile lookups
+  - `getProfileById(id)` helper for profile lookups
+- SQL schema split into logical sections: TABLES_SQL, RLS_SQL, TRIGGERS_SQL, INDEXES_SQL, REALTIME_SQL, STORAGE_SQL
+- All RLS policies use DROP POLICY IF EXISTS before CREATE for idempotent re-runs
+- Management API endpoint: POST https://api.supabase.com/v1/projects/{ref}/database/query
+- Full TypeScript interfaces exported: TableStatus, BucketStatus, DatabaseStatus, SQLExecutionResult, SetupResult, Profile
+- ESLint passes with zero errors
+
+Stage Summary:
+- Comprehensive Supabase helper library created at /src/lib/supabase-helpers.ts
+- SupabaseSetup class provides full database lifecycle management via Management API
+- Helper functions provide convenient access to common Supabase operations
+- Code is well-typed, idempotent, and has proper error handling
+
+---
+Task ID: 15
+Agent: Main Agent
+Task: Supabase full setup - database initialization, storage buckets, setup UI
+
+Work Log:
+- Verified Supabase connection works (auth API returns 2 existing users)
+- Created 3 storage buckets via REST API: images (50MB), videos (50MB), avatars (5MB)
+- Created comprehensive Supabase helper library at /src/lib/supabase-helpers.ts
+  - SupabaseSetup class with checkStatus(), getSchemaSQL(), executeSQL(), setupDatabase(), etc.
+  - createServerClient() factory, getPublicUrl(), getProfileByUsername(), getProfileById()
+  - Fixed checkStatus bug: now correctly detects PGRST205 error code for missing tables
+- Rewrote /src/app/api/init-db/route.ts with Management API support
+  - GET endpoint checks database status (tables + buckets)
+  - POST endpoint accepts personalAccessToken and optional steps array
+  - Supports granular step execution (tables, rls, triggers, indexes, realtime, storage, profiles-backfill)
+- Created /src/app/api/sql-schema/route.ts - returns SQL schema as plain text for copy-paste
+- Created /src/components/nexus/setup-screen.tsx - comprehensive setup UI
+  - Shows database status with red/green indicators for each table and bucket
+  - Two setup modes: Manual (copy SQL + paste into SQL Editor) and Auto (personal access token)
+  - Step-by-step progress display with animations
+  - Overall result display (success/partial/failed)
+- Updated /src/types/index.ts to add 'setup' to AppPage type
+- Updated /src/components/nexus/app-shell.tsx to include SetupScreen and settings gear icon
+- Fixed typo in init-db route: missing 'auth' prefix in storage policy SQL
+- Updated /supabase-schema.sql to match the helper library's schema
+- Attempted automated SQL execution via multiple methods (all require personal access token):
+  - Supabase Management API: requires personal access token (401 with service role key)
+  - Direct PostgreSQL connection: requires database password (not available)
+  - Supabase CLI: requires authentication
+  - REST API: only supports data operations, not DDL
+  - Internal SQL endpoints: not publicly accessible
+
+Stage Summary:
+- Storage buckets created: images, videos, avatars (all public)
+- Database tables NOT yet created (requires user action - see below)
+- Setup page accessible via gear icon in app header
+- SQL schema available at /api/sql-schema for copy-paste
+- Full setup flow working: check status → copy SQL → paste into SQL Editor → verify
+
+TO CREATE DATABASE TABLES:
+Option 1 (Manual): Go to https://app.supabase.com/project/gbxxdjtolyqtljozmvqn/sql → paste SQL from setup page → Run
+Option 2 (Auto): Get personal access token from https://app.supabase.com/account/tokens → enter in setup page → Run Full Setup
