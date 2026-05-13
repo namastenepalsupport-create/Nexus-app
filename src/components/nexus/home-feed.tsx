@@ -215,7 +215,7 @@ function CommentsDialog({ postId, onClose }: { postId: string; onClose: () => vo
 
 function StoriesBar({ posts, isAuthenticated }: { posts: Post[]; isAuthenticated: boolean }) {
   const { navigateTo } = useAppStore()
-  const { setShowAuth } = useAppStore()
+  const { setAuthView } = useAuthStore()
 
   if (!isAuthenticated) {
     return (
@@ -226,7 +226,7 @@ function StoriesBar({ posts, isAuthenticated }: { posts: Post[]; isAuthenticated
           <p className="text-xs text-neutral-400">See photos and videos from your friends</p>
         </div>
         <button
-          onClick={() => setShowAuth(true, 'login')}
+          onClick={() => setAuthView('login')}
           className="px-4 py-1.5 bg-black text-white text-xs font-medium rounded-lg hover:bg-neutral-800 transition-colors"
         >
           Sign in
@@ -449,8 +449,8 @@ function PostCard({
 }
 
 export function HomeFeed() {
-  const { user, isAuthenticated } = useAuthStore()
-  const { setShowAuth, navigateTo } = useAppStore()
+  const { user, isAuthenticated, setAuthView } = useAuthStore()
+  const { navigateTo } = useAppStore()
   const [posts, setPosts] = useState<Post[]>([])
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -567,7 +567,7 @@ export function HomeFeed() {
 
   const handleLike = async (postId: string, isLiked: boolean) => {
     if (!isAuthenticated) {
-      setShowAuth(true, 'login')
+      setAuthView('login')
       return
     }
     // Optimistic update
@@ -594,7 +594,7 @@ export function HomeFeed() {
 
   const handleSave = async (postId: string, isSaved: boolean) => {
     if (!isAuthenticated) {
-      setShowAuth(true, 'login')
+      setAuthView('login')
       return
     }
     setPosts(prev => prev.map(p => p.id === postId ? { ...p, is_saved: !isSaved } : p))

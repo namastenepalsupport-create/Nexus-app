@@ -25,8 +25,8 @@ function formatCount(n: number) {
 }
 
 export function ProfileScreen() {
-  const { user, isAuthenticated } = useAuthStore()
-  const { navigateTo, selectedUserId, setShowAuth } = useAppStore()
+  const { user, isAuthenticated, setAuthView } = useAuthStore()
+  const { navigateTo, selectedUserId } = useAppStore()
   const [profile, setProfile] = useState<ProfileData | null>(null)
   const [posts, setPosts] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
@@ -42,7 +42,7 @@ export function ProfileScreen() {
 
   useEffect(() => {
     if (!isAuthenticated && !selectedUserId) {
-      setShowAuth(true, 'login')
+      setAuthView('login')
       return
     }
     if (profileId) fetchProfile()
@@ -81,7 +81,7 @@ export function ProfileScreen() {
   }
 
   const handleFollow = async () => {
-    if (!isAuthenticated) { setShowAuth(true, 'login'); return }
+    if (!isAuthenticated) { setAuthView('login'); return }
     if (!profile || followLoading) return
     setFollowLoading(true)
 

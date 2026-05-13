@@ -144,3 +144,29 @@ Stage Summary:
 TO CREATE DATABASE TABLES:
 Option 1 (Manual): Go to https://app.supabase.com/project/gbxxdjtolyqtljozmvqn/sql → paste SQL from setup page → Run
 Option 2 (Auto): Get personal access token from https://app.supabase.com/account/tokens → enter in setup page → Run Full Setup
+
+---
+Task ID: 16
+Agent: Main Agent
+Task: Add splash screen, login/register screens, and proper auth → feed flow
+
+Work Log:
+- Created /src/components/nexus/splash-screen.tsx - Full-screen splash with animated Nexus logo, "by Namaste Nepal" subtitle, and loading dots animation. Auto-transitions after ~2.8 seconds.
+- Created /src/components/nexus/login-screen.tsx - Full-screen dedicated login page with email/password fields, show/hide password toggle, error messages, and "Create one" link to register.
+- Created /src/components/nexus/register-screen.tsx - Two-step registration flow: Step 1 (username selection with @ prefix), Step 2 (email, password with strength indicator, confirm password). Auto-login after registration.
+- Updated /src/stores/auth-store.ts - Added `authView` state ('splash' | 'login' | 'register' | 'app') and `setAuthView` action. Updated `logout` to clear session and redirect to login.
+- Updated /src/components/nexus/app-shell.tsx - Completely rewrote to handle splash → auth → feed flow. Removed AuthModal import. Added SplashScreen, LoginScreen, RegisterScreen. Added logout button in header.
+- Updated /src/components/nexus/profile-screen.tsx - Changed from `setShowAuth` to `setAuthView('login')` for auth prompts.
+- Updated /src/components/nexus/home-feed.tsx - Changed from `setShowAuth` to `setAuthView('login')` for auth prompts. Fixed `navigateTo` import (must come from app-store).
+- Updated /src/components/nexus/reels-screen.tsx - Changed from `setShowAuth` to `setAuthView('login')`. Removed unused useAppStore import.
+- Fixed syntax error: double closing parenthesis in home-feed.tsx onClick handler.
+- All lint checks pass with zero errors.
+
+Stage Summary:
+- Complete auth flow: Splash screen → Login/Register → App feed
+- Full-screen login and register screens replace the old modal-based auth
+- Two-step registration with username, email, password, and confirmation
+- Password strength indicator and show/hide toggle
+- Smooth animations with framer-motion throughout
+- Logout button added to app header
+- Auth state properly managed with Zustand

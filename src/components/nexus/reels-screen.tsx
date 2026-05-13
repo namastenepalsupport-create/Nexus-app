@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { useAuthStore } from '@/stores/auth-store'
-import { useAppStore } from '@/stores/app-store'
 import { HeartIcon, CommentIcon, ShareIcon, BookmarkIcon, NexusLogo } from './nexus-icons'
 
 interface Reel {
@@ -29,8 +28,7 @@ function formatCount(n: number) {
 }
 
 export function ReelsScreen() {
-  const { user, isAuthenticated } = useAuthStore()
-  const { setShowAuth } = useAppStore()
+  const { user, isAuthenticated, setAuthView } = useAuthStore()
   const [reels, setReels] = useState<Reel[]>([])
   const [loading, setLoading] = useState(true)
   const [currentIndex, setCurrentIndex] = useState(0)
@@ -66,7 +64,7 @@ export function ReelsScreen() {
   }
 
   const handleLike = async (reelId: string, isLiked: boolean) => {
-    if (!isAuthenticated) { setShowAuth(true, 'login'); return }
+    if (!isAuthenticated) { setAuthView('login'); return }
     setReels(prev => prev.map(r =>
       r.id === reelId
         ? { ...r, is_liked: !isLiked, likes_count: isLiked ? r.likes_count - 1 : r.likes_count + 1 }
