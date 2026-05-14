@@ -624,15 +624,113 @@ function PostCard({
   onMenuOpen: (post: Post) => void
   isOwnPost: boolean
 }) {
-  const [isMuted, setIsMuted] = useState(true) // videos start muted
+  const [isMuted, setIsMuted] = useState(true)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [progress, setProgress] = useState(0)
+  const [duration, setDuration] = useState(0)
+  const [currentTime, setCurrentTime] = useState(0)
+  const [showControls, setShowControls] = useState(true)
+  const [showHeart, setShowHeart] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
+  const lastTapRef = useRef<number>(0)
+  const controlsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const progressRef = useRef<HTMLDivElement>(null)
 
-  const toggleMute = () => {
+  // Format time helper
+  const formatVideoTime = (seconds: number) => {
+    const mins = Math.floor(seconds / 60)
+    const secs = Math.floor(seconds % 60)
+    return `${mins}:${secs.toString().padStart(2, '0')}`
+  }
+
+  const toggleMute = (e: React.MouseEvent) => {
+    e.stopPropagation()
     setIsMuted(!isMuted)
     if (videoRef.current) {
       videoRef.current.muted = !isMuted
     }
   }
+
+  const togglePlay = useCallback(() => {
+    const video = videoRef.current
+    if (!video) return
+    if (video.paused) {
+      video.play()
+      setIsPlaying(true)
+    } else {
+      video.pause()
+      setIsPlaying(false)
+    }
+  }, [])
+
+  const handleVideoTap = useCallback(() => {
+    const now = Date.now()
+    const timeSinceLastTap = now - lastTapRef.current
+    
+    if (timeSinceLastTap < 300) {
+      // Double tap - like the post
+      if (!post.is_liked) {
+        onLike(post.id, false)
+      }
+      // Show heart animation
+      setShowHeart(true)
+      setTimeout(() => setShowHeart(false), 800)
+      lastTapRef.current = 0
+    } else {
+      // Single tap - toggle controls visibility
+      lastTapRef.current = now
+      setShowControls(prev => !prev)
+      // Auto-hide controls after 3 seconds if video is playing
+      if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current)
+      if (isPlaying) {
+        controlsTimeoutRef.current = setTimeout(() => setShowControls(false), 3000)
+      }
+    }
+  }, [post.id, post.is_liked, onLike, isPlaying])
+
+  const handleDoubleTapImage = useCallback(() => {
+    if (!post.is_liked) {
+      onLike(post.id, false)
+    }
+    setShowHeart(true)
+    setTimeout(() => setShowHeart(false), 800)
+  }, [post.id, post.is_liked, onLike])
+
+  const handleProgressClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation()
+    const video = videoRef.current
+    const bar = progressRef.current
+    if (!video || !bar) return
+    const rect = bar.getBoundingClientRect()
+    const pos = (e.clientX - rect.left) / rect.width
+    video.currentTime = pos * video.duration
+  }, [])
+
+  // Video time update handler
+  const handleTimeUpdate = useCallback(() => {
+    const video = videoRef.current
+    if (!video) return
+    setCurrentTime(video.currentTime)
+    setProgress(video.duration ? (video.currentTime / video.duration) * 100 : 0)
+  }, [])
+
+  const handleLoadedMetadata = useCallback(() => {
+    const video = videoRef.current
+    if (!video) return
+    setDuration(video.duration)
+  }, [])
+
+  const handleVideoEnd = useCallback(() => {
+    setIsPlaying(false)
+    setShowControls(true)
+  }, [])
+
+  // Clean up timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current)
+    }
+  }, [])
 
   return (
     <motion.article
@@ -665,42 +763,157 @@ function PostCard({
 
       {/* Post Media */}
       {post.type === 'image' && post.media_url && (
-        <div className="w-full bg-neutral-100">
+        <div className="w-full bg-neutral-100 relative" onDoubleClick={handleDoubleTapImage}>
           <img
             src={post.media_url}
             alt={post.caption || 'Post image'}
             className="w-full object-contain max-h-[500px]"
             loading="lazy"
           />
+          {/* Double-tap Heart Animation */}
+          <AnimatePresence>
+            {showHeart && (
+              <motion.div
+                initial={{ opacity: 0, scale: 0 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 1.2 }}
+                transition={{ duration: 0.3, ease: 'easeOut' }}
+                className="absolute inset-0 flex items-center justify-center pointer-events-none"
+              >
+                <motion.div
+                  initial={{ scale: 0 }}
+                  animate={{ scale: [0, 1.2, 1] }}
+                  transition={{ duration: 0.4, times: [0, 0.6, 1] }}
+                >
+                  <svg className="w-20 h-20 drop-shadow-lg" viewBox="0 0 24 24" fill="white" stroke="white" strokeWidth={0.5}>
+                    <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+                  </svg>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       )}
       {post.type === 'video' && post.media_url && (
-        <div className="w-full bg-black relative">
+        <div className="w-full bg-black relative select-none" onClick={handleVideoTap}>
           <video
             ref={videoRef}
             src={post.media_url}
-            controls
             playsInline
             preload="metadata"
             muted={isMuted}
+            onTimeUpdate={handleTimeUpdate}
+            onLoadedMetadata={handleLoadedMetadata}
+            onEnded={handleVideoEnd}
+            onPlay={() => setIsPlaying(true)}
+            onPause={() => setIsPlaying(false)}
             className="w-full max-h-[500px]"
           />
-          {/* Per-video mute/unmute button */}
-          <button
-            onClick={toggleMute}
-            className="absolute bottom-3 right-3 w-9 h-9 rounded-full bg-black/50 backdrop-blur-sm flex items-center justify-center hover:bg-black/70 transition-colors"
-            title={isMuted ? 'Unmute' : 'Mute'}
-          >
-            {isMuted ? (
-              <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M17.25 9.75L19.5 12m0 0l2.25 2.25M19.5 12l2.25-2.25M19.5 12l-2.25 2.25m-10.5-6l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75z" />
-              </svg>
-            ) : (
-              <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M19.114 5.636a9 9 0 010 12.728M16.463 8.288a5.25 5.25 0 010 7.424M6.75 8.25l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75z" />
-              </svg>
+          
+          {/* Play/Pause overlay button */}
+          <AnimatePresence>
+            {showControls && !isPlaying && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.2 }}
+                className="absolute inset-0 flex items-center justify-center pointer-events-none"
+              >
+                <div className="w-16 h-16 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center">
+                  <svg className="w-8 h-8 text-white ml-1" viewBox="0 0 24 24" fill="white">
+                    <polygon points="5 3 19 12 5 21 5 3" />
+                  </svg>
+                </div>
+              </motion.div>
             )}
-          </button>
+          </AnimatePresence>
+
+          {/* Double-tap Heart Animation */}
+          <AnimatePresence>
+            {showHeart && (
+              <motion.div
+                initial={{ opacity: 0, scale: 0 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 1.2 }}
+                transition={{ duration: 0.3, ease: 'easeOut' }}
+                className="absolute inset-0 flex items-center justify-center pointer-events-none"
+              >
+                <motion.div
+                  initial={{ scale: 0 }}
+                  animate={{ scale: [0, 1.2, 1] }}
+                  transition={{ duration: 0.4, times: [0, 0.6, 1] }}
+                >
+                  <svg className="w-20 h-20 drop-shadow-lg" viewBox="0 0 24 24" fill="white" stroke="white" strokeWidth={0.5}>
+                    <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+                  </svg>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Custom Native Video Controls */}
+          <AnimatePresence>
+            {showControls && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.2 }}
+                className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 via-black/30 to-transparent pt-8 pb-2 px-3"
+                onClick={e => e.stopPropagation()}
+              >
+                {/* Progress Bar */}
+                <div
+                  ref={progressRef}
+                  className="w-full h-1 bg-white/30 rounded-full cursor-pointer mb-2 group"
+                  onClick={handleProgressClick}
+                >
+                  <div
+                    className="h-full bg-white rounded-full relative transition-none"
+                    style={{ width: `${progress}%` }}
+                  >
+                    <div className="absolute right-0 top-1/2 -translate-y-1/2 w-3 h-3 bg-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity shadow-md" />
+                  </div>
+                </div>
+                
+                {/* Controls Row */}
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    {/* Play/Pause */}
+                    <button onClick={togglePlay} className="p-1 hover:scale-110 transition-transform">
+                      {isPlaying ? (
+                        <svg className="w-5 h-5 text-white" fill="white" viewBox="0 0 24 24">
+                          <rect x="6" y="4" width="4" height="16" rx="1" />
+                          <rect x="14" y="4" width="4" height="16" rx="1" />
+                        </svg>
+                      ) : (
+                        <svg className="w-5 h-5 text-white ml-0.5" fill="white" viewBox="0 0 24 24">
+                          <polygon points="5 3 19 12 5 21 5 3" />
+                        </svg>
+                      )}
+                    </button>
+                    {/* Time */}
+                    <span className="text-white text-xs font-medium tabular-nums">
+                      {formatVideoTime(currentTime)} / {formatVideoTime(duration)}
+                    </span>
+                  </div>
+                  {/* Mute/Unmute */}
+                  <button onClick={toggleMute} className="p-1 hover:scale-110 transition-transform">
+                    {isMuted ? (
+                      <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M17.25 9.75L19.5 12m0 0l2.25 2.25M19.5 12l2.25-2.25M19.5 12l-2.25 2.25m-10.5-6l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75z" />
+                      </svg>
+                    ) : (
+                      <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M19.114 5.636a9 9 0 010 12.728M16.463 8.288a5.25 5.25 0 010 7.424M6.75 8.25l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75z" />
+                      </svg>
+                    )}
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       )}
       {post.type === 'text' && post.caption && (
