@@ -132,3 +132,40 @@ Stage Summary:
 - Typography is consistent: bold 15px for names, 14px for bio, 13px for labels
 - 3-column post grid fills the layout properly
 - All components use semantic dark mode tokens
+
+---
+Task ID: 4
+Agent: main
+Task: Rename Reels to Shorts, Fix 3-dot menu options
+
+Work Log:
+- Renamed "Reels" to "Shorts" in:
+  - app-shell.tsx bottom nav label: 'Reels' → 'Shorts'
+  - reels-screen.tsx top title: "Reels" → "Shorts"
+  - reels-screen.tsx empty state: "No reels yet" → "No shorts yet"
+- Fixed 3-dot menu (PostMenu) - all buttons now have working onClick handlers:
+  - Added `onSave` prop: Save/Unsave post button now calls handleSave
+  - Added `onShare` prop: Share button now opens the ShareDialog
+  - Added "Copy link" button with clipboard API + "Link copied!" feedback
+  - "Unfollow user" button now calls /api/users/follow (toggle endpoint)
+  - "Report" button now calls /api/reports endpoint
+  - Removed non-functional "About this account" button
+  - Save button shows "Remove from saved" when post is already saved, with filled bookmark icon
+  - All async buttons show loading states (Unfollowing..., Reporting...)
+  - All buttons close the menu after action
+- Created /api/reports/route.ts for report submission
+- Updated PostMenu component signature with new onSave and onShare props
+- Passed handleSave and setSharePost from HomeFeed to PostMenu
+- Lint check passed with no errors
+
+Stage Summary:
+- "Reels" is now called "Shorts" throughout the app
+- All 3-dot menu options are fully functional:
+  - Who can comment → sub-menu with radio options
+  - Delete post → removes post from feed + API
+  - Unfollow user → calls follow toggle API
+  - Save/Unsave post → calls save API, shows correct state
+  - Share → opens ShareDialog with caption input
+  - Copy link → copies to clipboard with feedback
+  - Report → submits to API with loading state
+  - Cancel → closes menu

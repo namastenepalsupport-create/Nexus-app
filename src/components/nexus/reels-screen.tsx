@@ -182,7 +182,7 @@ function ReelCard({
               <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
             </svg>
           </button>
-          <span className="text-white font-bold text-base">Reels</span>
+          <span className="text-white font-bold text-base">Shorts</span>
           <div className="w-10" />
         </div>
       </div>
@@ -419,7 +419,7 @@ export function ReelsScreen() {
             <polygon points="10 8 16 12 10 16"/>
           </svg>
         </div>
-        <h3 className="font-semibold text-lg mb-1">No reels yet</h3>
+        <h3 className="font-semibold text-lg mb-1">No shorts yet</h3>
         <p className="text-sm text-neutral-400">Upload a video to see it here</p>
       </motion.div>
     )

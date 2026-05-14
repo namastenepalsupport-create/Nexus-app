@@ -24,7 +24,7 @@ const navItems = [
   { id: 'home' as const, icon: HomeIcon, label: 'Home' },
   { id: 'search' as const, icon: SearchIcon, label: 'Search' },
   { id: 'upload' as const, icon: UploadIcon, label: 'Upload' },
-  { id: 'reels' as const, icon: ReelsIcon, label: 'Reels' },
+  { id: 'reels' as const, icon: ReelsIcon, label: 'Shorts' },
   { id: 'notifications' as const, icon: HeartIcon, label: 'Alerts' },
 ]
 

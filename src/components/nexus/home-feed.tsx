@@ -224,15 +224,61 @@ function PostMenu({
   isOwnPost,
   onClose,
   onDelete,
+  onSave,
+  onShare,
   onRestrictComments,
 }: {
   post: Post
   isOwnPost: boolean
   onClose: () => void
   onDelete: (postId: string) => void
+  onSave: (postId: string, isSaved: boolean) => void
+  onShare: (post: Post) => void
   onRestrictComments: (postId: string, restriction: 'everyone' | 'followers' | 'off') => void
 }) {
   const [showCommentRestriction, setShowCommentRestriction] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [reporting, setReporting] = useState(false)
+  const [unfollowing, setUnfollowing] = useState(false)
+
+  const handleCopyLink = async () => {
+    try {
+      const link = `${window.location.origin}/p/${post.id}`
+      await navigator.clipboard.writeText(link)
+      setCopied(true)
+      setTimeout(() => { setCopied(false); onClose() }, 1000)
+    } catch {
+      onClose()
+    }
+  }
+
+  const handleReport = async () => {
+    setReporting(true)
+    try {
+      await fetch('/api/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ post_id: post.id, reason: 'inappropriate' }),
+      })
+    } catch {}
+    setReporting(false)
+    onClose()
+  }
+
+  const handleUnfollow = async () => {
+    setUnfollowing(true)
+    try {
+      const { user } = useAuthStore.getState()
+      if (!user) return
+      await fetch('/api/users/follow', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ follower_id: user.id, following_id: post.user_id }),
+      })
+    } catch {}
+    setUnfollowing(false)
+    onClose()
+  }
 
   return (
     <motion.div
@@ -286,38 +332,55 @@ function PostMenu({
               )}
               {!isOwnPost && (
                 <button
-                  className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-neutral-50 transition-colors text-left"
+                  onClick={handleUnfollow}
+                  disabled={unfollowing}
+                  className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-neutral-50 transition-colors text-left disabled:opacity-50"
                 >
                   <svg className="w-5 h-5 text-neutral-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M18 18.72a9.094 9.094 0 003.741-.479 3 3 0 00-4.682-2.72m.94 3.198l.001.031c0 .225-.012.447-.037.666A11.944 11.944 0 0112 21c-2.17 0-4.207-.576-5.963-1.584A6.062 6.062 0 016 18.719m12 0a5.971 5.971 0 00-.941-3.197m0 0A5.995 5.995 0 0012 12.75a5.995 5.995 0 00-5.058 2.772m0 0a3 3 0 00-4.681 2.72 8.986 8.986 0 003.74.477m.94-3.197a5.971 5.971 0 00-.94 3.197M15 6.75a3 3 0 11-6 0 3 3 0 016 0zm6 3a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0zm-13.5 0a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0z" />
                   </svg>
-                  <span className="text-sm font-medium">Unfollow user</span>
+                  <span className="text-sm font-medium">{unfollowing ? 'Unfollowing...' : 'Unfollow user'}</span>
                 </button>
               )}
               <button
+                onClick={() => { onSave(post.id, !!post.is_saved); onClose() }}
                 className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-neutral-50 transition-colors text-left"
               >
-                <svg className="w-5 h-5 text-neutral-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+                <svg className={`w-5 h-5 ${post.is_saved ? 'text-black' : 'text-neutral-600'}`} fill={post.is_saved ? 'currentColor' : 'none'} viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M5 4C5 3.44772 5.44772 3 6 3H18C18.5523 3 19 3.44772 19 4V21L12 17L5 21V4Z" />
                 </svg>
-                <span className="text-sm font-medium">Save post</span>
+                <span className="text-sm font-medium">{post.is_saved ? 'Remove from saved' : 'Save post'}</span>
               </button>
               <button
+                onClick={() => { onShare(post); onClose() }}
                 className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-neutral-50 transition-colors text-left"
               >
                 <svg className="w-5 h-5 text-neutral-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 12V20C4 20.5304 4.21071 21.0391 4.58579 21.4142C4.96086 21.7893 5.46957 22 6 22H18C18.5304 22 19.0391 21.7893 19.4142 21.4142C19.7893 21.0391 20 20.5304 20 20V12" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M16 6L12 2L8 6" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 2V15" />
                 </svg>
-                <span className="text-sm font-medium">About this account</span>
+                <span className="text-sm font-medium">Share</span>
+              </button>
+              <button
+                onClick={handleCopyLink}
+                className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-neutral-50 transition-colors text-left"
+              >
+                <svg className="w-5 h-5 text-neutral-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244" />
+                </svg>
+                <span className="text-sm font-medium">{copied ? 'Link copied!' : 'Copy link'}</span>
               </button>
               {!isOwnPost && (
                 <button
-                  className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-red-50 transition-colors text-left"
+                  onClick={handleReport}
+                  disabled={reporting}
+                  className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-red-50 transition-colors text-left disabled:opacity-50"
                 >
                   <svg className="w-5 h-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M3 3v1.5M3 21v-6m0 0l2.77-.693a9 9 0 016.208.682l.108.054a9 9 0 006.086.71l3.114-.732a48.524 48.524 0 01-.005-10.499l-3.11.732a9 9 0 01-6.085-.711l-.108-.054a9 9 0 00-6.208-.682L3 4.5M3 15V4.5" />
                   </svg>
-                  <span className="text-sm font-medium text-red-500">Report post</span>
+                  <span className="text-sm font-medium text-red-500">{reporting ? 'Reporting...' : 'Report'}</span>
                 </button>
               )}
               <button
@@ -1303,6 +1366,8 @@ export function HomeFeed() {
             isOwnPost={menuPost.user_id === user?.id}
             onClose={() => setMenuPost(null)}
             onDelete={handleDeletePost}
+            onSave={handleSave}
+            onShare={(post) => { setSharePost(post) }}
             onRestrictComments={handleRestrictComments}
           />
         )}
