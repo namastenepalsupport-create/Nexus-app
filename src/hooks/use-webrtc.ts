@@ -14,7 +14,13 @@ interface IncomingCallData {
 }
 
 const ICE_SERVERS: RTCConfiguration = {
-  iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun3.l.google.com:19302' },
+    { urls: 'stun:stun4.l.google.com:19302' },
+  ]
 }
 
 export function useWebRTC(userId: string) {
@@ -64,9 +70,15 @@ export function useWebRTC(userId: string) {
     })
 
     socket.on('call-answered', async ({ answer }: { answer: RTCSessionDescriptionInit }) => {
-      if (pcRef.current) {
-        await pcRef.current.setRemoteDescription(new RTCSessionDescription(answer))
-        setCallState('connected')
+      if (pcRef.current && pcRef.current.signalingState === 'have-local-offer') {
+        try {
+          await pcRef.current.setRemoteDescription(new RTCSessionDescription(answer))
+          setCallState('connected')
+        } catch (err) {
+          console.error('Error setting remote answer:', err)
+          // If m-line order mismatch, try renegotiation
+          cleanup()
+        }
       }
     })
 
@@ -90,10 +102,25 @@ export function useWebRTC(userId: string) {
     }
   }, [userId, cleanup])
 
+  /**
+   * Sort media tracks so audio always comes before video.
+   * This ensures consistent m-line ordering in SDP offers/answers.
+   */
+  const addTracksInOrder = useCallback((pc: RTCPeerConnection, stream: MediaStream) => {
+    const tracks = stream.getTracks()
+    // Sort: audio first, then video — ensures consistent m-line order
+    const sorted = [...tracks].sort((a, b) => {
+      if (a.kind === 'audio' && b.kind === 'video') return -1
+      if (a.kind === 'video' && b.kind === 'audio') return 1
+      return 0
+    })
+    sorted.forEach(t => pc.addTrack(t, stream))
+  }, [])
+
   const startCall = useCallback(async (targetUserId: string, type: CallType, displayName: string) => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia(
-        type === 'video' ? { video: true, audio: true } : { audio: true }
+        type === 'video' ? { audio: true, video: true } : { audio: true }
       )
       localStreamRef.current = stream
       setLocalStream(stream)
@@ -102,7 +129,8 @@ export function useWebRTC(userId: string) {
       const pc = new RTCPeerConnection(ICE_SERVERS)
       pcRef.current = pc
 
-      stream.getTracks().forEach(t => pc.addTrack(t, stream))
+      // Add tracks in consistent order (audio before video)
+      addTracksInOrder(pc, stream)
 
       pc.ontrack = (e) => {
         setRemoteStream(e.streams[0])
@@ -111,6 +139,15 @@ export function useWebRTC(userId: string) {
       pc.onicecandidate = (e) => {
         if (e.candidate) {
           socketRef.current?.emit('ice-candidate', { targetUserId, candidate: e.candidate })
+        }
+      }
+
+      pc.oniceconnectionstatechange = () => {
+        if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected') {
+          // Attempt ICE restart
+          if (pc.iceConnectionState === 'failed') {
+            pc.restartIce()
+          }
         }
       }
 
@@ -129,13 +166,13 @@ export function useWebRTC(userId: string) {
       console.error('Failed to start call:', err)
       cleanup()
     }
-  }, [cleanup])
+  }, [cleanup, addTracksInOrder])
 
   const answerCall = useCallback(async () => {
     if (!incomingCall) return
     try {
       const stream = await navigator.mediaDevices.getUserMedia(
-        incomingCall.callType === 'video' ? { video: true, audio: true } : { audio: true }
+        incomingCall.callType === 'video' ? { audio: true, video: true } : { audio: true }
       )
       localStreamRef.current = stream
       setLocalStream(stream)
@@ -143,8 +180,7 @@ export function useWebRTC(userId: string) {
       const pc = new RTCPeerConnection(ICE_SERVERS)
       pcRef.current = pc
 
-      stream.getTracks().forEach(t => pc.addTrack(t, stream))
-
+      // Set up event handlers BEFORE setting remote description
       pc.ontrack = (e) => {
         setRemoteStream(e.streams[0])
       }
@@ -158,7 +194,24 @@ export function useWebRTC(userId: string) {
         }
       }
 
+      pc.oniceconnectionstatechange = () => {
+        if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected') {
+          if (pc.iceConnectionState === 'failed') {
+            pc.restartIce()
+          }
+        }
+      }
+
+      // CRITICAL: Set remote description (the offer) BEFORE adding local tracks.
+      // This ensures the answer's m-line order matches the offer's m-line order.
+      // Adding tracks before setRemoteDescription can cause m-line mismatch errors.
       await pc.setRemoteDescription(new RTCSessionDescription(incomingCall.offer))
+
+      // NOW add local tracks in consistent order (audio before video)
+      // After setRemoteDescription, the PC knows the offer's m-line structure,
+      // so adding tracks will correctly associate them with existing transceivers.
+      addTracksInOrder(pc, stream)
+
       const answer = await pc.createAnswer()
       await pc.setLocalDescription(answer)
 
@@ -172,7 +225,7 @@ export function useWebRTC(userId: string) {
       console.error('Failed to answer call:', err)
       cleanup()
     }
-  }, [incomingCall, cleanup])
+  }, [incomingCall, cleanup, addTracksInOrder])
 
   const endCall = useCallback(() => {
     const targetId = incomingCall?.callerId

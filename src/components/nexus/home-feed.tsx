@@ -685,6 +685,153 @@ function EmptyFeed({ isAuthenticated }: { isAuthenticated: boolean }) {
   )
 }
 
+// ─── Music Bar Component (Facebook/Instagram Style) ──────────
+function MusicBar({
+  musicTitle,
+  musicArtist,
+  musicVideoId,
+}: {
+  musicTitle?: string | null
+  musicArtist?: string | null
+  musicVideoId?: string | null
+}) {
+  const [isVisible, setIsVisible] = useState(false)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const containerRef = useRef<HTMLDivElement>(null)
+
+  const displayTitle = musicTitle || 'Music'
+  const displayArtist = musicArtist || ''
+  const fullText = displayArtist ? `${displayTitle} — ${displayArtist}` : displayTitle
+
+  // IntersectionObserver for auto-play when visible
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setIsVisible(entry.isIntersecting)
+      },
+      { threshold: 0.6 }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  // Auto-play/pause based on visibility
+  useEffect(() => {
+    if (!musicVideoId) return
+    if (isVisible && !isPlaying) {
+      setIsPlaying(true)
+    } else if (!isVisible && isPlaying) {
+      setIsPlaying(false)
+    }
+  }, [isVisible, musicVideoId, isPlaying])
+
+  // Toggle play/pause
+  const togglePlay = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    setIsPlaying(prev => !prev)
+  }
+
+  const thumbnailUrl = musicVideoId
+    ? `https://img.youtube.com/vi/${musicVideoId}/default.jpg`
+    : null
+
+  return (
+    <div ref={containerRef} className="mx-4 mt-2">
+      <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-neutral-100/80 relative overflow-hidden">
+        {/* YouTube thumbnail as subtle background */}
+        {thumbnailUrl && (
+          <div className="absolute inset-0 opacity-[0.07] pointer-events-none">
+            <img src={thumbnailUrl} alt="" className="w-full h-full object-cover" />
+          </div>
+        )}
+
+        {/* Album art / thumbnail */}
+        {thumbnailUrl ? (
+          <div className="w-9 h-9 rounded-lg overflow-hidden flex-shrink-0 shadow-sm relative">
+            <img src={thumbnailUrl} alt={displayTitle} className="w-full h-full object-cover" />
+            {/* Spinning disc overlay when playing */}
+            {isPlaying && (
+              <div className="absolute inset-0 bg-black/20 flex items-center justify-center">
+                <div className="w-3 h-3 rounded-full border border-white/60 bg-white/30" />
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="w-9 h-9 rounded-lg bg-neutral-200 flex items-center justify-center flex-shrink-0">
+            <svg className="w-4 h-4 text-neutral-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3" />
+            </svg>
+          </div>
+        )}
+
+        {/* Equalizer bars */}
+        <div className="flex gap-[2px] items-end flex-shrink-0 h-4">
+          {[1, 2, 3, 4].map(i => (
+            <motion.div
+              key={i}
+              animate={isPlaying
+                ? { height: [3, 10 + Math.random() * 6, 4, 12 + Math.random() * 4, 3] }
+                : { height: 3 }
+              }
+              transition={isPlaying
+                ? { duration: 0.8 + Math.random() * 0.4, repeat: Infinity, repeatType: 'reverse', ease: 'easeInOut' }
+                : { duration: 0.3 }
+              }
+              className="w-[2.5px] bg-neutral-500 rounded-full"
+              style={{ height: 3 }}
+            />
+          ))}
+        </div>
+
+        {/* Scrolling marquee text */}
+        <div className="flex-1 min-w-0 overflow-hidden relative">
+          <div className={`flex ${isPlaying ? 'animate-marquee' : ''}`}>
+            <span className="text-xs text-neutral-700 font-medium whitespace-nowrap flex-shrink-0">
+              ♪ {fullText}
+            </span>
+            {isPlaying && (
+              <span className="text-xs text-neutral-700 font-medium whitespace-nowrap flex-shrink-0 ml-8">
+                ♪ {fullText}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Play/Pause button */}
+        <button
+          onClick={togglePlay}
+          className="w-7 h-7 rounded-full bg-neutral-200 hover:bg-neutral-300 flex items-center justify-center flex-shrink-0 transition-colors relative z-10"
+        >
+          {isPlaying ? (
+            <svg className="w-3.5 h-3.5 text-neutral-700" fill="currentColor" viewBox="0 0 24 24">
+              <rect x="6" y="5" width="4" height="14" rx="1" />
+              <rect x="14" y="5" width="4" height="14" rx="1" />
+            </svg>
+          ) : (
+            <svg className="w-3.5 h-3.5 text-neutral-700 ml-0.5" fill="currentColor" viewBox="0 0 24 24">
+              <polygon points="5 3 19 12 5 21 5 3" />
+            </svg>
+          )}
+        </button>
+
+        {/* Hidden YouTube iframe for audio playback */}
+        {musicVideoId && isPlaying && (
+          <iframe
+            key={`${musicVideoId}-${isPlaying ? 'play' : 'pause'}`}
+            src={`https://www.youtube.com/embed/${musicVideoId}?autoplay=1&mute=0&controls=0&loop=1&playlist=${musicVideoId}&enablejsapi=1`}
+            className="absolute w-0 h-0 opacity-0 pointer-events-none"
+            allow="autoplay"
+            title="Music player"
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
 function PostCard({
   post,
   onLike,
@@ -1076,39 +1223,13 @@ function PostCard({
         </button>
       )}
 
-      {/* Music Info Bar */}
-      {(post.music_title || post.music_video_id) && (
-        <button
-          onClick={() => {
-            const videoId = post.music_video_id
-            if (videoId) {
-              window.open(`https://www.youtube.com/watch?v=${videoId}`, '_blank', 'noopener,noreferrer')
-            }
-          }}
-          className="mx-4 mt-2 flex items-center gap-2.5 px-3 py-2 rounded-full bg-neutral-100 hover:bg-neutral-200 transition-colors group"
-        >
-          <div className="flex gap-[2px] items-end flex-shrink-0">
-            {[1, 2, 3].map(i => (
-              <motion.div
-                key={i}
-                animate={{ height: [3, 8 + Math.random() * 6, 3] }}
-                transition={{ duration: 0.4 + Math.random() * 0.2, repeat: Infinity, repeatType: 'reverse' }}
-                className="w-[2px] bg-neutral-500 rounded-full"
-              />
-            ))}
-          </div>
-          <svg className="w-3.5 h-3.5 text-neutral-500 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3" />
-          </svg>
-          <span className="text-xs text-neutral-600 truncate">
-            {post.music_title || 'Music'}{post.music_artist ? ` — ${post.music_artist}` : ''}
-          </span>
-          {post.music_video_id && (
-            <svg className="w-3 h-3 text-neutral-400 ml-auto flex-shrink-0 group-hover:text-neutral-600 transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" />
-            </svg>
-          )}
-        </button>
+      {/* Music Info Bar - Facebook/Instagram Style */}
+      {(post.music_title || post.music_artist || post.music_video_id) && (
+        <MusicBar
+          musicTitle={post.music_title}
+          musicArtist={post.music_artist}
+          musicVideoId={post.music_video_id}
+        />
       )}
     </motion.article>
   )

@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect, useCallback } from 'react'
+import { motion, AnimatePresence } from 'framer-motion'
 import { useAppStore } from '@/stores/app-store'
 import { SearchIcon } from './nexus-icons'
 
@@ -149,9 +150,15 @@ export function SearchScreen() {
               <div className="mb-6">
                 <h3 className="text-sm font-semibold mb-3">People</h3>
                 <div className="space-y-2">
+                  <AnimatePresence mode="popLayout">
                   {results.users.map((u: any) => (
-                    <button
+                    <motion.button
                       key={u.id}
+                      layout
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -8 }}
+                      transition={{ duration: 0.2, layout: { duration: 0.2 } }}
                       onClick={() => navigateTo('user-profile', { userId: u.id })}
                       className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-accent transition-colors text-left"
                     >
@@ -168,8 +175,9 @@ export function SearchScreen() {
                         <p className="text-sm font-semibold">{u.username}</p>
                         {u.bio && <p className="text-xs text-muted-foreground truncate">{u.bio}</p>}
                       </div>
-                    </button>
+                    </motion.button>
                   ))}
+                  </AnimatePresence>
                 </div>
               </div>
             )}
@@ -179,12 +187,18 @@ export function SearchScreen() {
               <div className="mb-6">
                 <h3 className="text-sm font-semibold mb-3">Posts</h3>
                 <div className="grid grid-cols-3 gap-0.5">
+                  <AnimatePresence mode="popLayout">
                   {results.posts.map((post: any) => {
                     const pType = getPostType(post)
                     const isVideo = pType === 'video' && post.media_url
                     return (
-                      <div
+                      <motion.div
                         key={post.id}
+                        layout
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 0.15, layout: { duration: 0.15 } }}
                         className="aspect-square bg-muted relative overflow-hidden cursor-pointer"
                         onClick={() => {
                           if (isVideo) {
@@ -206,9 +220,10 @@ export function SearchScreen() {
                             <p className="text-[10px] text-muted-foreground text-center line-clamp-3">{post.caption}</p>
                           </div>
                         )}
-                      </div>
+                      </motion.div>
                     )
                   })}
+                  </AnimatePresence>
                 </div>
               </div>
             )}
@@ -218,15 +233,22 @@ export function SearchScreen() {
               <div className="mb-6">
                 <h3 className="text-sm font-semibold mb-3">Hashtags</h3>
                 <div className="flex flex-wrap gap-2">
+                  <AnimatePresence mode="popLayout">
                   {results.hashtags.map((tag: string) => (
-                    <button
+                    <motion.button
                       key={tag}
+                      layout
+                      initial={{ opacity: 0, scale: 0.85 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.85 }}
+                      transition={{ duration: 0.15, layout: { duration: 0.15 } }}
                       onClick={() => { setQuery(tag); handleSearch(tag) }}
                       className="px-3 py-1.5 bg-secondary rounded-full text-sm text-foreground hover:bg-accent transition-colors"
                     >
                       {tag}
-                    </button>
+                    </motion.button>
                   ))}
+                  </AnimatePresence>
                 </div>
               </div>
             )}
@@ -293,7 +315,7 @@ export function SearchScreen() {
               {exploreLoading ? (
                 <div className="grid grid-cols-3 gap-0.5">
                   {Array.from({ length: 9 }).map((_, i) => (
-                    <div key={i} className="aspect-square bg-muted rounded-sm animate-pulse" />
+                    <div key={i} className="aspect-square bg-muted rounded-sm" />
                   ))}
                 </div>
               ) : explorePosts.length > 0 ? (

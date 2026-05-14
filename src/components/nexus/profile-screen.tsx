@@ -1,10 +1,11 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { motion } from 'framer-motion'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore } from '@/stores/app-store'
 import { BackIcon, GridIcon, SettingsIcon, HeartIcon, BookmarkIcon } from './nexus-icons'
+import { supabase, isSupabaseConfigured } from '@/lib/supabase'
 
 interface ProfileData {
   id: string
@@ -84,6 +85,36 @@ export function ProfileScreen() {
   useEffect(() => {
     if (profileId && activeTab === 'posts') fetchPosts()
   }, [profileId, activeTab])
+
+  // Real-time subscription for follower/following count changes
+  useEffect(() => {
+    if (!isSupabaseConfigured || !profileId) return
+
+    const channel = supabase
+      .channel('profile-realtime')
+      .on('postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${profileId}` },
+        (payload: any) => {
+          if (payload.new) {
+            setProfile(prev => prev ? {
+              ...prev,
+              followers_count: payload.new.followers_count ?? prev.followers_count,
+              following_count: payload.new.following_count ?? prev.following_count,
+            } : prev)
+          }
+        }
+      )
+      .subscribe()
+
+    return () => {
+      supabase.removeChannel(channel)
+    }
+  }, [profileId])
+
+  // Refetch profile when navigating to a different user profile
+  const refreshProfile = useCallback(() => {
+    if (profileId) fetchProfile()
+  }, [profileId])
 
   const fetchProfile = async () => {
     try {

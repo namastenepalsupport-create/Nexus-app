@@ -23,9 +23,9 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
   const [reactions, setReactions] = useState<StoryReaction[]>([])
   const [reactionSent, setReactionSent] = useState<string | null>(null)
   const [showViewers, setShowViewers] = useState(false)
-  const [audioEnabled, setAudioEnabled] = useState(false)
+  const [audioEnabled, setAudioEnabled] = useState(true)
   const videoRef = useRef<HTMLVideoElement>(null)
-  const audioRef = useRef<HTMLAudioElement>(null)
+  const iframeRef = useRef<HTMLIFrameElement>(null)
   const timerRef = useRef<NodeJS.Timeout | null>(null)
   const touchStartX = useRef<number>(0)
   const touchStartY = useRef<number>(0)
@@ -106,19 +106,20 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
     }
   }, [currentStory, isPaused, groupIndex, storyIndex, goNext])
 
-  // Play music for current story
+  // Extract YouTube video ID from music_url
+  const getYouTubeId = useCallback((url: string | null) => {
+    if (!url) return null
+    const match = url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([a-zA-Z0-9_-]{11})/)
+    return match ? match[1] : null
+  }, [])
+
+  const musicVideoId = getYouTubeId(currentStory?.music_url || null)
+  const hasMusic = !!(currentStory?.music_title || currentStory?.music_url || musicVideoId)
+
+  // Play music for current story via YouTube iframe
   useEffect(() => {
-    if (!currentStory?.music_url || !audioRef.current) return
-    const audio = audioRef.current
-    audio.src = currentStory.music_url
-    audio.volume = 0.3
-    if (audioEnabled) {
-      audio.play().catch(() => {})
-    }
-    return () => {
-      audio.pause()
-      audio.currentTime = 0
-    }
+    // No cleanup needed since iframe is conditionally rendered
+    // When currentStory changes, the iframe src changes automatically
   }, [currentStory, audioEnabled])
 
   // Video auto-play
@@ -259,7 +260,7 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
         </div>
         <div className="flex items-center gap-2">
           {/* Audio toggle */}
-          {currentStory.music_url && (
+          {hasMusic && (
             <button
               onClick={() => setAudioEnabled(!audioEnabled)}
               className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/10 transition-colors"
@@ -359,33 +360,78 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
           </div>
         )}
 
-        {/* Music indicator */}
-        {currentStory.music_title && (
+        {/* Music indicator - Enhanced with thumbnail and scrolling text */}
+        {(currentStory.music_title || hasMusic) && (
           <div className="absolute bottom-14 left-4 right-4">
-            <div className="flex items-center gap-2 bg-black/30 backdrop-blur-sm rounded-full px-3 py-1.5">
-              <div className="flex gap-[2px] items-end">
+            <div className="flex items-center gap-2.5 bg-black/40 backdrop-blur-md rounded-full px-2.5 py-1.5">
+              {/* Album art / YouTube thumbnail */}
+              {musicVideoId ? (
+                <div className="w-8 h-8 rounded-md overflow-hidden flex-shrink-0 shadow-sm relative">
+                  <img
+                    src={`https://img.youtube.com/vi/${musicVideoId}/default.jpg`}
+                    alt={currentStory.music_title || 'Music'}
+                    className="w-full h-full object-cover"
+                  />
+                  {audioEnabled && (
+                    <div className="absolute inset-0 bg-black/20 flex items-center justify-center">
+                      <div className="w-2.5 h-2.5 rounded-full border border-white/60 bg-white/30" />
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="w-8 h-8 rounded-md bg-white/10 flex items-center justify-center flex-shrink-0">
+                  <svg className="w-3.5 h-3.5 text-white/60" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3" />
+                  </svg>
+                </div>
+              )}
+              {/* Equalizer bars */}
+              <div className="flex gap-[2px] items-end flex-shrink-0">
                 {[1, 2, 3, 4].map(i => (
                   <motion.div
                     key={i}
                     animate={audioEnabled ? {
-                      height: [4, 12 + Math.random() * 8, 4],
+                      height: [4, 10 + Math.random() * 6, 4],
                     } : { height: 4 }}
                     transition={{
                       duration: 0.5 + Math.random() * 0.3,
                       repeat: Infinity,
                       repeatType: 'reverse',
                     }}
-                    className="w-[3px] bg-white/80 rounded-full"
+                    className="w-[2.5px] bg-white/80 rounded-full"
                     style={{ height: 4 }}
                   />
                 ))}
               </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-white text-xs font-medium truncate">{currentStory.music_title}</p>
-                {currentStory.music_artist && (
-                  <p className="text-white/60 text-[10px] truncate">{currentStory.music_artist}</p>
-                )}
+              {/* Scrolling text */}
+              <div className="flex-1 min-w-0 overflow-hidden">
+                <div className={`flex ${audioEnabled ? 'animate-marquee' : ''}`}>
+                  <span className="text-white text-xs font-medium whitespace-nowrap flex-shrink-0">
+                    ♪ {currentStory.music_title || 'Music'}{currentStory.music_artist ? ` — ${currentStory.music_artist}` : ''}
+                  </span>
+                  {audioEnabled && (
+                    <span className="text-white text-xs font-medium whitespace-nowrap flex-shrink-0 ml-6">
+                      ♪ {currentStory.music_title || 'Music'}{currentStory.music_artist ? ` — ${currentStory.music_artist}` : ''}
+                    </span>
+                  )}
+                </div>
               </div>
+              {/* Play/Pause mini button */}
+              <button
+                onClick={(e) => { e.stopPropagation(); setAudioEnabled(!audioEnabled) }}
+                className="w-6 h-6 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center flex-shrink-0 transition-colors"
+              >
+                {audioEnabled ? (
+                  <svg className="w-3 h-3 text-white" fill="currentColor" viewBox="0 0 24 24">
+                    <rect x="6" y="5" width="4" height="14" rx="1" />
+                    <rect x="14" y="5" width="4" height="14" rx="1" />
+                  </svg>
+                ) : (
+                  <svg className="w-3 h-3 text-white ml-0.5" fill="currentColor" viewBox="0 0 24 24">
+                    <polygon points="5 3 19 12 5 21 5 3" />
+                  </svg>
+                )}
+              </button>
             </div>
           </div>
         )}
@@ -462,8 +508,17 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
         )}
       </AnimatePresence>
 
-      {/* Hidden audio element for music */}
-      <audio ref={audioRef} preload="auto" />
+      {/* Hidden YouTube iframe for music playback */}
+      {musicVideoId && audioEnabled && !isPaused && (
+        <iframe
+          ref={iframeRef}
+          key={`${currentStory?.id}-${musicVideoId}`}
+          src={`https://www.youtube.com/embed/${musicVideoId}?autoplay=1&mute=0&controls=0&loop=1&playlist=${musicVideoId}&enablejsapi=1`}
+          className="absolute w-0 h-0 opacity-0 pointer-events-none"
+          allow="autoplay"
+          title="Story music player"
+        />
+      )}
     </motion.div>
   )
 }

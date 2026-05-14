@@ -81,19 +81,31 @@ export function CallOverlay({
     setIsSpeakerOn(!isSpeakerOn)
   }
 
-  // Switch camera
+  // Switch camera - replaces the video track in the peer connection
   const switchCamera = async () => {
     if (localStream) {
       const newFacing = facingMode === 'user' ? 'environment' : 'user'
-      localStream.getVideoTracks().forEach(t => t.stop())
       try {
         const newStream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: newFacing },
-          audio: true,
+          audio: false,
         })
-        if (localVideoRef.current) {
-          localVideoRef.current.srcObject = newStream
+        const newVideoTrack = newStream.getVideoTracks()[0]
+        if (!newVideoTrack) return
+
+        // Replace the track in the existing stream
+        const oldVideoTrack = localStream.getVideoTracks()[0]
+        if (oldVideoTrack) {
+          localStream.removeTrack(oldVideoTrack)
+          oldVideoTrack.stop()
         }
+        localStream.addTrack(newVideoTrack)
+
+        // Update the local video preview
+        if (localVideoRef.current) {
+          localVideoRef.current.srcObject = localStream
+        }
+
         setFacingMode(newFacing)
       } catch (err) {
         console.error('Failed to switch camera:', err)
