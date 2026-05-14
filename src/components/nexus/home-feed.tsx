@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore } from '@/stores/app-store'
 import { HeartIcon, CommentIcon, ShareIcon, BookmarkIcon, MoreIcon, NexusLogo } from './nexus-icons'
-import { supabase } from '@/lib/supabase'
+import { supabase, isSupabaseConfigured } from '@/lib/supabase'
 import { StoryGroup } from '@/types'
 import { StoryViewer } from './story-viewer'
 
@@ -18,6 +18,8 @@ interface Post {
   likes_count: number
   comments_count: number
   created_at: string
+  music_video_id?: string | null
+  location?: string | null
   user?: {
     id: string
     username: string
@@ -25,6 +27,7 @@ interface Post {
   }
   is_liked?: boolean
   is_saved?: boolean
+  comment_restriction?: 'everyone' | 'followers' | 'off'
 }
 
 function formatTimeAgo(date: string) {
@@ -215,6 +218,240 @@ function CommentsDialog({ postId, onClose }: { postId: string; onClose: () => vo
   )
 }
 
+// ─── Enhanced 3-Dot Menu ────────────────────────────────────
+function PostMenu({
+  post,
+  isOwnPost,
+  onClose,
+  onDelete,
+  onRestrictComments,
+}: {
+  post: Post
+  isOwnPost: boolean
+  onClose: () => void
+  onDelete: (postId: string) => void
+  onRestrictComments: (postId: string, restriction: 'everyone' | 'followers' | 'off') => void
+}) {
+  const [showCommentRestriction, setShowCommentRestriction] = useState(false)
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-[100] flex items-end justify-center bg-black/40 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <motion.div
+        initial={{ y: '100%' }}
+        animate={{ y: 0 }}
+        exit={{ y: '100%' }}
+        transition={{ type: 'spring', damping: 25, stiffness: 300 }}
+        className="bg-white rounded-t-2xl w-full max-w-lg"
+        onClick={e => e.stopPropagation()}
+      >
+        {!showCommentRestriction ? (
+          <>
+            <div className="flex items-center justify-center py-3">
+              <div className="w-10 h-1 bg-neutral-200 rounded-full" />
+            </div>
+            <div className="px-4 pb-2 space-y-0.5">
+              {isOwnPost && (
+                <>
+                  <button
+                    onClick={() => setShowCommentRestriction(true)}
+                    className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-neutral-50 transition-colors text-left"
+                  >
+                    <svg className="w-5 h-5 text-neutral-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 20.25c2.49 0 4.5-2.01 4.5-4.5S14.49 11.25 12 11.25s-4.5 2.01-4.5 4.5 2.01 4.5 4.5 4.5zm0 0v-4.5m0 4.5H7.5m4.5 0h4.5M6 6.75h12M6 12h12M6 17.25h12" />
+                    </svg>
+                    <div>
+                      <span className="text-sm font-medium">Who can comment on this post?</span>
+                      <p className="text-xs text-neutral-400">
+                        {post.comment_restriction === 'off' ? 'Comments off' :
+                         post.comment_restriction === 'followers' ? 'Followers only' : 'Everyone'}
+                      </p>
+                    </div>
+                  </button>
+                  <button
+                    onClick={() => { onDelete(post.id); onClose() }}
+                    className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-red-50 transition-colors text-left"
+                  >
+                    <svg className="w-5 h-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
+                    </svg>
+                    <span className="text-sm font-medium text-red-500">Delete post</span>
+                  </button>
+                </>
+              )}
+              {!isOwnPost && (
+                <button
+                  className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-neutral-50 transition-colors text-left"
+                >
+                  <svg className="w-5 h-5 text-neutral-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M18 18.72a9.094 9.094 0 003.741-.479 3 3 0 00-4.682-2.72m.94 3.198l.001.031c0 .225-.012.447-.037.666A11.944 11.944 0 0112 21c-2.17 0-4.207-.576-5.963-1.584A6.062 6.062 0 016 18.719m12 0a5.971 5.971 0 00-.941-3.197m0 0A5.995 5.995 0 0012 12.75a5.995 5.995 0 00-5.058 2.772m0 0a3 3 0 00-4.681 2.72 8.986 8.986 0 003.74.477m.94-3.197a5.971 5.971 0 00-.94 3.197M15 6.75a3 3 0 11-6 0 3 3 0 016 0zm6 3a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0zm-13.5 0a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0z" />
+                  </svg>
+                  <span className="text-sm font-medium">Unfollow user</span>
+                </button>
+              )}
+              <button
+                className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-neutral-50 transition-colors text-left"
+              >
+                <svg className="w-5 h-5 text-neutral-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+                </svg>
+                <span className="text-sm font-medium">Save post</span>
+              </button>
+              <button
+                className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-neutral-50 transition-colors text-left"
+              >
+                <svg className="w-5 h-5 text-neutral-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
+                </svg>
+                <span className="text-sm font-medium">About this account</span>
+              </button>
+              {!isOwnPost && (
+                <button
+                  className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-red-50 transition-colors text-left"
+                >
+                  <svg className="w-5 h-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M3 3v1.5M3 21v-6m0 0l2.77-.693a9 9 0 016.208.682l.108.054a9 9 0 006.086.71l3.114-.732a48.524 48.524 0 01-.005-10.499l-3.11.732a9 9 0 01-6.085-.711l-.108-.054a9 9 0 00-6.208-.682L3 4.5M3 15V4.5" />
+                  </svg>
+                  <span className="text-sm font-medium text-red-500">Report post</span>
+                </button>
+              )}
+              <button
+                onClick={onClose}
+                className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-neutral-50 transition-colors text-left"
+              >
+                <svg className="w-5 h-5 text-neutral-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                  <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+                <span className="text-sm font-medium text-neutral-500">Cancel</span>
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex items-center gap-3 px-4 py-3 border-b border-neutral-100">
+              <button onClick={() => setShowCommentRestriction(false)} className="p-1 hover:bg-neutral-100 rounded-full">
+                <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+                  <path d="M15 19l-7-7 7-7" />
+                </svg>
+              </button>
+              <h3 className="font-semibold text-sm">Who can comment?</h3>
+            </div>
+            <div className="px-4 py-3 space-y-1">
+              {([
+                { value: 'everyone' as const, label: 'Everyone', desc: 'Anyone can comment' },
+                { value: 'followers' as const, label: 'Followers only', desc: 'Only your followers can comment' },
+                { value: 'off' as const, label: 'Comments off', desc: 'No one can comment' },
+              ]).map(opt => (
+                <button
+                  key={opt.value}
+                  onClick={() => { onRestrictComments(post.id, opt.value); onClose() }}
+                  className={`w-full flex items-center gap-3 px-3 py-3 rounded-xl transition-colors text-left ${
+                    post.comment_restriction === opt.value ? 'bg-neutral-100' : 'hover:bg-neutral-50'
+                  }`}
+                >
+                  <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
+                    post.comment_restriction === opt.value ? 'border-black' : 'border-neutral-300'
+                  }`}>
+                    {post.comment_restriction === opt.value && (
+                      <div className="w-2.5 h-2.5 rounded-full bg-black" />
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-sm font-medium">{opt.label}</span>
+                    <p className="text-xs text-neutral-400">{opt.desc}</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        <div className="h-6" />
+      </motion.div>
+    </motion.div>
+  )
+}
+
+// ─── Share Dialog (Facebook-style with caption) ──────────────
+function ShareDialog({ post, onClose, onShare }: { post: Post; onClose: () => void; onShare: (caption: string) => void }) {
+  const [caption, setCaption] = useState('')
+  const [sharing, setSharing] = useState(false)
+
+  const handleShare = async () => {
+    setSharing(true)
+    await onShare(caption)
+    setSharing(false)
+    onClose()
+  }
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-[100] flex items-end justify-center bg-black/40 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <motion.div
+        initial={{ y: '100%' }}
+        animate={{ y: 0 }}
+        exit={{ y: '100%' }}
+        transition={{ type: 'spring', damping: 25, stiffness: 300 }}
+        className="bg-white rounded-t-2xl w-full max-w-lg"
+        onClick={e => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between p-4 border-b border-neutral-100">
+          <h3 className="font-semibold text-sm">Share Post</h3>
+          <button onClick={onClose} className="p-1 hover:bg-neutral-100 rounded-full transition-colors">
+            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+              <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+        <div className="p-4">
+          {/* Post preview */}
+          <div className="flex gap-3 p-3 bg-neutral-50 rounded-xl mb-4">
+            {post.media_url && (
+              <div className="w-12 h-12 rounded-lg overflow-hidden flex-shrink-0 bg-neutral-200">
+                {post.type === 'video' ? (
+                  <video src={post.media_url} className="w-full h-full object-cover" />
+                ) : (
+                  <img src={post.media_url} alt="" className="w-full h-full object-cover" />
+                )}
+              </div>
+            )}
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-semibold">{post.user?.username}</p>
+              <p className="text-xs text-neutral-500 truncate">{post.caption || 'Post'}</p>
+            </div>
+          </div>
+          {/* Caption input */}
+          <textarea
+            value={caption}
+            onChange={e => setCaption(e.target.value)}
+            placeholder="Say something about this..."
+            className="w-full px-3 py-2 rounded-lg border border-neutral-200 text-sm outline-none focus:border-black resize-none"
+            rows={3}
+          />
+          <div className="flex gap-2 mt-3">
+            <button
+              onClick={handleShare}
+              disabled={sharing}
+              className="flex-1 py-2.5 bg-black text-white text-sm font-medium rounded-lg disabled:opacity-50 hover:bg-neutral-800 transition-colors"
+            >
+              {sharing ? 'Sharing...' : 'Share Now'}
+            </button>
+          </div>
+        </div>
+      </motion.div>
+    </motion.div>
+  )
+}
+
 function StoriesBar({ isAuthenticated, onOpenStory }: { posts: Post[]; isAuthenticated: boolean; onOpenStory: (groups: StoryGroup[], index: number) => void }) {
   const { navigateTo } = useAppStore()
   const { user, setAuthView } = useAuthStore()
@@ -254,43 +491,55 @@ function StoriesBar({ isAuthenticated, onOpenStory }: { posts: Post[]; isAuthent
     )
   }
 
+  // Find own story group
+  const ownStoryGroup = storyGroups.find(g => g.user.id === user?.id)
+  const otherStoryGroups = storyGroups.filter(g => g.user.id !== user?.id)
+
   return (
     <div className="flex items-center gap-3 px-4 py-3 overflow-x-auto border-b border-neutral-100 scrollbar-hide">
-      {/* Your Story - Add */}
+      {/* Your Story */}
       <button
-        onClick={() => navigateTo('story-create')}
+        onClick={() => {
+          if (ownStoryGroup) {
+            onOpenStory(storyGroups, storyGroups.findIndex(g => g.user.id === user?.id))
+          } else {
+            navigateTo('story-create')
+          }
+        }}
         className="flex-shrink-0 flex flex-col items-center gap-1"
       >
         <div className="relative w-14 h-14">
-          <div className="w-14 h-14 rounded-full bg-neutral-100 overflow-hidden">
-            {user?.profile_image ? (
-              <img src={user.profile_image} alt="" className="w-full h-full object-cover" />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center">
-                <span className="text-sm text-neutral-500">{user?.username?.[0]?.toUpperCase()}</span>
-              </div>
-            )}
+          <div className={`w-14 h-14 rounded-full overflow-hidden ${ownStoryGroup ? 'p-[2px] bg-gradient-to-br from-neutral-800 via-neutral-600 to-neutral-400' : ''}`}>
+            <div className={`w-full h-full rounded-full overflow-hidden ${ownStoryGroup ? 'p-[2px] bg-white' : 'bg-neutral-100'}`}>
+              {user?.profile_image ? (
+                <img src={user.profile_image} alt="" className="w-full h-full object-cover rounded-full" />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center rounded-full">
+                  <span className="text-sm text-neutral-500">{user?.username?.[0]?.toUpperCase()}</span>
+                </div>
+              )}
+            </div>
           </div>
-          <div className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-black rounded-full border-2 border-white flex items-center justify-center">
-            <svg className="w-3 h-3 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={3}>
-              <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
-          </div>
+          {!ownStoryGroup && (
+            <div className="absolute -bottom-0.5 -right-0.5 w-5 h-5 bg-black rounded-full border-2 border-white flex items-center justify-center">
+              <svg className="w-3 h-3 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={3}>
+                <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+            </div>
+          )}
         </div>
         <span className="text-[10px] text-neutral-500">Your story</span>
       </button>
 
       {/* Story groups from other users */}
       {loading ? (
-        // Skeleton
         Array.from({ length: 4 }).map((_, i) => (
           <div key={i} className="flex-shrink-0 flex flex-col items-center gap-1">
             <div className="w-14 h-14 rounded-full bg-neutral-100 animate-pulse" />
             <div className="w-10 h-2 bg-neutral-100 rounded animate-pulse" />
           </div>
         ))
-      ) : storyGroups.filter(g => g.user.id !== user?.id).length === 0 ? (
-        // No stories yet - show placeholder avatars
+      ) : otherStoryGroups.length === 0 ? (
         Array.from({ length: 3 }).map((_, i) => (
           <div key={i} className="flex-shrink-0 flex flex-col items-center gap-1 opacity-30">
             <div className="w-14 h-14 rounded-full bg-neutral-200 flex items-center justify-center">
@@ -303,32 +552,26 @@ function StoriesBar({ isAuthenticated, onOpenStory }: { posts: Post[]; isAuthent
           </div>
         ))
       ) : (
-        storyGroups
-          .filter(g => g.user.id !== user?.id)
-          .map((group, idx) => (
-            <button
-              key={group.user.id}
-              onClick={() => onOpenStory(storyGroups, storyGroups.findIndex(g => g.user.id === group.user.id))}
-              className="flex-shrink-0 flex flex-col items-center gap-1"
-            >
-              <div className={`w-14 h-14 rounded-full p-[2px] ${group.has_unviewed ? 'bg-gradient-to-br from-neutral-800 via-neutral-600 to-neutral-400' : 'bg-neutral-200'}`}>
-                <div className="w-full h-full rounded-full bg-white p-[2px] overflow-hidden">
-                  {group.user.profile_image ? (
-                    <img src={group.user.profile_image} alt="" className="w-full h-full object-cover rounded-full" />
-                  ) : (
-                    <div className="w-full h-full bg-neutral-200 rounded-full flex items-center justify-center">
-                      <span className="text-xs text-neutral-500">{group.user.username?.[0]?.toUpperCase()}</span>
-                    </div>
-                  )}
-                </div>
+        otherStoryGroups.map((group) => (
+          <button
+            key={group.user.id}
+            onClick={() => onOpenStory(storyGroups, storyGroups.findIndex(g => g.user.id === group.user.id))}
+            className="flex-shrink-0 flex flex-col items-center gap-1"
+          >
+            <div className={`w-14 h-14 rounded-full p-[2px] ${group.has_unviewed ? 'bg-gradient-to-br from-neutral-800 via-neutral-600 to-neutral-400' : 'bg-neutral-200'}`}>
+              <div className="w-full h-full rounded-full bg-white p-[2px] overflow-hidden">
+                {group.user.profile_image ? (
+                  <img src={group.user.profile_image} alt="" className="w-full h-full object-cover rounded-full" />
+                ) : (
+                  <div className="w-full h-full bg-neutral-200 rounded-full flex items-center justify-center">
+                    <span className="text-xs text-neutral-500">{group.user.username?.[0]?.toUpperCase()}</span>
+                  </div>
+                )}
               </div>
-              <span className="text-[10px] text-neutral-500 max-w-[60px] truncate">{group.user.username}</span>
-              {/* Show music note if any story has music */}
-              {group.stories.some(s => s.music_title) && (
-                <span className="text-[8px] text-neutral-400">♪</span>
-              )}
-            </button>
-          ))
+            </div>
+            <span className="text-[10px] text-neutral-500 max-w-[60px] truncate">{group.user.username}</span>
+          </button>
+        ))
       )}
     </div>
   )
@@ -369,6 +612,8 @@ function PostCard({
   onSave,
   onShare,
   onUserClick,
+  onMenuOpen,
+  isOwnPost,
 }: {
   post: Post
   onLike: (id: string, isLiked: boolean) => void
@@ -376,7 +621,19 @@ function PostCard({
   onSave: (id: string, isSaved: boolean) => void
   onShare: (post: Post) => void
   onUserClick: (userId: string) => void
+  onMenuOpen: (post: Post) => void
+  isOwnPost: boolean
 }) {
+  const [isMuted, setIsMuted] = useState(true) // videos start muted
+  const videoRef = useRef<HTMLVideoElement>(null)
+
+  const toggleMute = () => {
+    setIsMuted(!isMuted)
+    if (videoRef.current) {
+      videoRef.current.muted = !isMuted
+    }
+  }
+
   return (
     <motion.article
       initial={{ opacity: 0, y: 20 }}
@@ -397,10 +654,11 @@ function PostCard({
           </div>
           <div>
             <span className="text-sm font-semibold">{post.user?.username}</span>
+            {post.location && <span className="text-xs text-neutral-400 ml-2">{post.location}</span>}
             <span className="text-xs text-neutral-400 ml-2">{formatTimeAgo(post.created_at)}</span>
           </div>
         </div>
-        <button className="p-1 hover:bg-neutral-100 rounded-full transition-colors">
+        <button onClick={() => onMenuOpen(post)} className="p-1 hover:bg-neutral-100 rounded-full transition-colors">
           <MoreIcon className="w-5 h-5 text-neutral-500" />
         </button>
       </div>
@@ -417,14 +675,32 @@ function PostCard({
         </div>
       )}
       {post.type === 'video' && post.media_url && (
-        <div className="w-full bg-black">
+        <div className="w-full bg-black relative">
           <video
+            ref={videoRef}
             src={post.media_url}
             controls
             playsInline
             preload="metadata"
+            muted={isMuted}
             className="w-full max-h-[500px]"
           />
+          {/* Per-video mute/unmute button */}
+          <button
+            onClick={toggleMute}
+            className="absolute bottom-3 right-3 w-9 h-9 rounded-full bg-black/50 backdrop-blur-sm flex items-center justify-center hover:bg-black/70 transition-colors"
+            title={isMuted ? 'Unmute' : 'Mute'}
+          >
+            {isMuted ? (
+              <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M17.25 9.75L19.5 12m0 0l2.25 2.25M19.5 12l2.25-2.25M19.5 12l-2.25 2.25m-10.5-6l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75z" />
+              </svg>
+            ) : (
+              <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M19.114 5.636a9 9 0 010 12.728M16.463 8.288a5.25 5.25 0 010 7.424M6.75 8.25l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75z" />
+              </svg>
+            )}
+          </button>
         </div>
       )}
       {post.type === 'text' && post.caption && (
@@ -522,6 +798,8 @@ export function HomeFeed() {
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([])
   const [viewingStoryIndex, setViewingStoryIndex] = useState<number | null>(null)
+  const [menuPost, setMenuPost] = useState<Post | null>(null)
+  const [sharePost, setSharePost] = useState<Post | null>(null)
   const observerRef = useRef<IntersectionObserver | null>(null)
   const loadMoreRef = useRef<HTMLDivElement | null>(null)
   const touchStartY = useRef<number | null>(null)
@@ -569,6 +847,7 @@ export function HomeFeed() {
 
   // Realtime subscription
   useEffect(() => {
+    if (!isSupabaseConfigured) return
     const channel = supabase
       .channel('posts-realtime')
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'posts' }, () => {
@@ -698,6 +977,43 @@ export function HomeFeed() {
     }
   }
 
+  const handleDeletePost = async (postId: string) => {
+    if (!user) return
+    setPosts(prev => prev.filter(p => p.id !== postId))
+    try {
+      await fetch('/api/posts', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ postId, userId: user.id }),
+      })
+    } catch (err) {
+      fetchPosts(0) // refresh on error
+    }
+  }
+
+  const handleRestrictComments = async (postId: string, restriction: 'everyone' | 'followers' | 'off') => {
+    setPosts(prev => prev.map(p => p.id === postId ? { ...p, comment_restriction: restriction } : p))
+    // In production, this would call an API to save the restriction
+  }
+
+  const handleShareWithCaption = async (caption: string) => {
+    if (!sharePost || !user) return
+    try {
+      await fetch('/api/posts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: user.id,
+          caption: caption ? `${caption}\n\nRepost from @${sharePost.user?.username}: ${sharePost.caption || ''}` : `Repost from @${sharePost.user?.username}`,
+          type: 'text',
+        }),
+      })
+      fetchPosts(0)
+    } catch (err) {
+      console.error('Share with caption error:', err)
+    }
+  }
+
   const handleUserClick = (userId: string) => {
     navigateTo('user-profile', { userId })
   }
@@ -747,8 +1063,10 @@ export function HomeFeed() {
                 onLike={handleLike}
                 onComment={setCommentPostId}
                 onSave={handleSave}
-                onShare={handleShare}
+                onShare={() => setSharePost(post)}
                 onUserClick={handleUserClick}
+                onMenuOpen={setMenuPost}
+                isOwnPost={post.user_id === user?.id}
               />
             ))}
           </AnimatePresence>
@@ -771,6 +1089,30 @@ export function HomeFeed() {
       <AnimatePresence>
         {commentPostId && (
           <CommentsDialog postId={commentPostId} onClose={() => setCommentPostId(null)} />
+        )}
+      </AnimatePresence>
+
+      {/* 3-Dot Menu */}
+      <AnimatePresence>
+        {menuPost && (
+          <PostMenu
+            post={menuPost}
+            isOwnPost={menuPost.user_id === user?.id}
+            onClose={() => setMenuPost(null)}
+            onDelete={handleDeletePost}
+            onRestrictComments={handleRestrictComments}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Share Dialog */}
+      <AnimatePresence>
+        {sharePost && (
+          <ShareDialog
+            post={sharePost}
+            onClose={() => setSharePost(null)}
+            onShare={handleShareWithCaption}
+          />
         )}
       </AnimatePresence>
 

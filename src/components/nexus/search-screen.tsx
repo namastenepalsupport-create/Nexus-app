@@ -28,11 +28,33 @@ export function SearchScreen() {
   const [loading, setLoading] = useState(false)
   const [activeTab, setActiveTab] = useState<'all' | 'users' | 'posts' | 'hashtags'>('all')
   const [recentSearches, setRecentSearches] = useState<string[]>([])
+  const [explorePosts, setExplorePosts] = useState<any[]>([])
+  const [exploreLoading, setExploreLoading] = useState(true)
 
   useEffect(() => {
     const saved = localStorage.getItem('nexus_recent_searches')
     if (saved) setRecentSearches(JSON.parse(saved))
   }, [])
+
+  // Fetch all posts for the Explore grid
+  useEffect(() => {
+    fetchExplorePosts()
+  }, [])
+
+  const fetchExplorePosts = async () => {
+    setExploreLoading(true)
+    try {
+      const res = await fetch('/api/search?explore=true')
+      const data = await res.json()
+      if (res.ok && data.results?.posts) {
+        setExplorePosts(data.results.posts)
+      }
+    } catch (err) {
+      console.error('Fetch explore posts error:', err)
+    } finally {
+      setExploreLoading(false)
+    }
+  }
 
   const handleSearch = useCallback(async (searchQuery: string) => {
     if (!searchQuery.trim()) {
@@ -64,6 +86,8 @@ export function SearchScreen() {
     }, 500)
     return () => clearTimeout(timer)
   }, [query, handleSearch])
+
+  const getPostType = (post: any) => post.type || post.media_type || 'text'
 
   return (
     <div className="min-h-[calc(100vh-8rem)]">
@@ -150,24 +174,27 @@ export function SearchScreen() {
                 <div className="mb-6">
                   <h3 className="text-sm font-semibold mb-3">Posts</h3>
                   <div className="grid grid-cols-3 gap-0.5">
-                    {results.posts.map((post: any) => (
-                      <div key={post.id} className="aspect-square bg-neutral-100 relative overflow-hidden">
-                        {post.type === 'image' && post.media_url ? (
-                          <img src={post.media_url} alt="" className="w-full h-full object-cover" />
-                        ) : post.type === 'video' && post.media_url ? (
-                          <div className="w-full h-full relative">
-                            <video src={post.media_url} className="w-full h-full object-cover" />
-                            <svg className="absolute top-1 right-1 w-4 h-4 text-white drop-shadow" viewBox="0 0 24 24" fill="currentColor">
-                              <polygon points="5 3 19 12 5 21 5 3"/>
-                            </svg>
-                          </div>
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center p-2">
-                            <p className="text-[10px] text-neutral-500 text-center line-clamp-3">{post.caption}</p>
-                          </div>
-                        )}
-                      </div>
-                    ))}
+                    {results.posts.map((post: any) => {
+                      const pType = getPostType(post)
+                      return (
+                        <div key={post.id} className="aspect-square bg-neutral-100 relative overflow-hidden">
+                          {(pType === 'image') && post.media_url ? (
+                            <img src={post.media_url} alt="" className="w-full h-full object-cover" />
+                          ) : (pType === 'video') && post.media_url ? (
+                            <div className="w-full h-full relative">
+                              <video src={post.media_url} className="w-full h-full object-cover" muted />
+                              <svg className="absolute top-1 right-1 w-4 h-4 text-white drop-shadow" viewBox="0 0 24 24" fill="currentColor">
+                                <polygon points="5 3 19 12 5 21 5 3"/>
+                              </svg>
+                            </div>
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center p-2">
+                              <p className="text-[10px] text-neutral-500 text-center line-clamp-3">{post.caption}</p>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
                   </div>
                 </div>
               )}
@@ -243,14 +270,60 @@ export function SearchScreen() {
                 </div>
               </div>
 
-              {/* Explore Grid (sample posts) */}
+              {/* Explore Grid — actual posts from the API */}
               <div className="mt-6">
                 <h3 className="text-sm font-semibold mb-3">Explore</h3>
-                <div className="grid grid-cols-3 gap-0.5">
-                  {Array.from({ length: 9 }).map((_, i) => (
-                    <div key={i} className="aspect-square bg-neutral-100 rounded-sm" />
-                  ))}
-                </div>
+                {exploreLoading ? (
+                  <div className="grid grid-cols-3 gap-0.5">
+                    {Array.from({ length: 9 }).map((_, i) => (
+                      <div key={i} className="aspect-square bg-neutral-100 rounded-sm animate-pulse" />
+                    ))}
+                  </div>
+                ) : explorePosts.length > 0 ? (
+                  <div className="grid grid-cols-3 gap-0.5">
+                    {explorePosts.map((post: any) => {
+                      const pType = getPostType(post)
+                      return (
+                        <div key={post.id} className="aspect-square bg-neutral-100 relative overflow-hidden cursor-pointer"
+                          onClick={() => navigateTo('user-profile', { userId: post.user_id })}
+                        >
+                          {(pType === 'image') && post.media_url ? (
+                            <img src={post.media_url} alt="" className="w-full h-full object-cover" loading="lazy" />
+                          ) : (pType === 'video') && post.media_url ? (
+                            <div className="w-full h-full relative">
+                              <video src={post.media_url} className="w-full h-full object-cover" muted />
+                              <svg className="absolute top-1 right-1 w-4 h-4 text-white drop-shadow" viewBox="0 0 24 24" fill="currentColor">
+                                <polygon points="5 3 19 12 5 21 5 3"/>
+                              </svg>
+                            </div>
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center p-2">
+                              <p className="text-[10px] text-neutral-500 text-center line-clamp-3">{post.caption}</p>
+                            </div>
+                          )}
+                          {post.likes_count > 0 && (
+                            <div className="absolute bottom-1 left-1 flex items-center gap-0.5 bg-black/50 rounded px-1 py-0.5">
+                              <svg className="w-3 h-3 text-white" fill="currentColor" viewBox="0 0 24 24">
+                                <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
+                              </svg>
+                              <span className="text-[10px] text-white">{formatCount(post.likes_count)}</span>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-3 gap-0.5">
+                    {Array.from({ length: 9 }).map((_, i) => (
+                      <div key={i} className="aspect-square bg-neutral-50 rounded-sm flex items-center justify-center">
+                        <svg className="w-6 h-6 text-neutral-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1}>
+                          <rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>
+                        </svg>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </motion.div>
           )}

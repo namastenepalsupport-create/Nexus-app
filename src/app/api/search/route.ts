@@ -10,6 +10,31 @@ export async function GET(req: NextRequest) {
     const searchParams = req.nextUrl.searchParams
     const query = searchParams.get('q')
     const type = searchParams.get('type') || 'all' // all, users, posts, hashtags
+    const explore = searchParams.get('explore') // fetch all posts for explore tab
+
+    // If explore mode, return all posts for the explore grid
+    if (explore === 'true') {
+      const { data: posts, error } = await supabase
+        .from('posts')
+        .select(`
+          *,
+          user:profiles(id, username, profile_image)
+        `)
+        .order('created_at', { ascending: false })
+        .limit(50)
+
+      if (error) {
+        return NextResponse.json({ results: { users: [], posts: [], hashtags: [] } })
+      }
+
+      // Normalize media_type → type for frontend
+      const normalizedPosts = posts?.map(post => ({
+        ...post,
+        type: post.media_type || 'text',
+      })) || []
+
+      return NextResponse.json({ results: { users: [], posts: normalizedPosts, hashtags: [] } })
+    }
 
     if (!query) {
       return NextResponse.json({ error: 'Search query is required' }, { status: 400 })
@@ -21,7 +46,7 @@ export async function GET(req: NextRequest) {
       const { data: users } = await supabase
         .from('profiles')
         .select('*')
-        .or(`username.ilike.%${query}%,bio.ilike.%${query}%`)
+        .or(`username.ilike.%${query}%,bio.ilike.%${query}%,full_name.ilike.%${query}%`)
         .limit(20)
       results.users = users || []
     }
@@ -33,10 +58,15 @@ export async function GET(req: NextRequest) {
           *,
           user:profiles(id, username, profile_image)
         `)
-        .or(`caption.ilike.%${query}%,type.eq.${query}`)
+        .ilike('caption', `%${query}%`)
         .order('created_at', { ascending: false })
         .limit(20)
-      results.posts = posts || []
+
+      // Normalize media_type → type for frontend
+      results.posts = posts?.map(post => ({
+        ...post,
+        type: post.media_type || 'text',
+      })) || []
     }
 
     if (type === 'all' || type === 'hashtags') {

@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
 
     if (error) return NextResponse.json({ error: error.message }, { status: 400 })
 
-    // Check likes for current user
+    // Check likes for current user and normalize media_type → type
     const transformedPosts = posts?.map(async post => {
       let is_liked = false
       if (currentUserId) {
@@ -41,7 +41,7 @@ export async function GET(req: NextRequest) {
           .single()
         is_liked = !!like
       }
-      return { ...post, is_liked }
+      return { ...post, type: post.media_type || 'text', is_liked }
     })
 
     const resolvedPosts = transformedPosts ? await Promise.all(transformedPosts) : []

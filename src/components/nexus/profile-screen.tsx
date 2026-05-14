@@ -308,11 +308,11 @@ export function ProfileScreen() {
               className="aspect-square bg-neutral-100 relative cursor-pointer overflow-hidden"
               onClick={() => navigateTo('home')}
             >
-              {post.type === 'image' && post.media_url ? (
+              {(post.type === 'image' || post.media_type === 'image') && post.media_url ? (
                 <img src={post.media_url} alt="" className="w-full h-full object-cover" loading="lazy" />
-              ) : post.type === 'video' && post.media_url ? (
+              ) : (post.type === 'video' || post.media_type === 'video') && post.media_url ? (
                 <div className="w-full h-full flex items-center justify-center">
-                  <video src={post.media_url} className="w-full h-full object-cover" />
+                  <video src={post.media_url} className="w-full h-full object-cover" muted />
                   <div className="absolute inset-0 flex items-center justify-center">
                     <svg className="w-8 h-8 text-white drop-shadow-lg" viewBox="0 0 24 24" fill="currentColor">
                       <polygon points="5 3 19 12 5 21 5 3"/>

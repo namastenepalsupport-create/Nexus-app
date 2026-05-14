@@ -5,9 +5,9 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore } from '@/stores/app-store'
 import { BackIcon, SearchIcon, SendIcon } from './nexus-icons'
-import { supabase } from '@/lib/supabase'
 
 interface Conversation {
+  conversation_id?: string
   user: { id: string; username: string; profile_image: string | null }
   lastMessage: { message: string; created_at: string; sender_id: string; seen: boolean } | null
   unreadCount: number
@@ -45,7 +45,6 @@ export function MessagesScreen() {
   const [sendingMessage, setSendingMessage] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResults, setSearchResults] = useState<{ id: string; username: string; profile_image: string | null }[]>([])
-  const [showTyping, setShowTyping] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -59,25 +58,13 @@ export function MessagesScreen() {
     if (selectedChat) fetchMessages()
   }, [selectedChat])
 
-  // Realtime subscription for new messages
+  // Polling for new messages
   useEffect(() => {
     if (!user || !selectedChat) return
-    const channel = supabase
-      .channel('messages-realtime')
-      .on('postgres_changes', {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'messages',
-        filter: `or(and(sender_id.eq.${user.id},receiver_id.eq.${selectedChat}),and(sender_id.eq.${selectedChat},receiver_id.eq.${user.id}))`
-      }, (payload: { new: ChatMessage }) => {
-        setMessages(prev => {
-          // Avoid duplicates (optimistic messages may already exist)
-          if (prev.some(m => m.id === payload.new.id)) return prev
-          return [...prev, payload.new]
-        })
-      })
-      .subscribe()
-    return () => { supabase.removeChannel(channel) }
+    const interval = setInterval(() => {
+      fetchMessages()
+    }, 3000)
+    return () => clearInterval(interval)
   }, [selectedChat, user])
 
   // Auto-scroll to bottom on new messages
@@ -91,17 +78,6 @@ export function MessagesScreen() {
       setTimeout(() => inputRef.current?.focus(), 100)
     }
   }, [selectedChat])
-
-  // Typing indicator simulation
-  useEffect(() => {
-    if (!selectedChat || !newMessage.trim()) {
-      setShowTyping(false)
-      return
-    }
-    const timer = setTimeout(() => setShowTyping(false), 1500)
-    setShowTyping(true)
-    return () => clearTimeout(timer)
-  }, [newMessage, selectedChat])
 
   const fetchConversations = useCallback(async () => {
     if (!user) return
@@ -152,18 +128,15 @@ export function MessagesScreen() {
       })
       const data = await res.json()
       if (res.ok) {
-        setMessages(prev => prev.map(m => m.id === tempMsg.id ? data.message : m))
-        // Refresh conversations to update last message
+        // Replace temp message with real one
+        setMessages(prev => prev.map(m => m.id === tempMsg.id ? { ...data.message } : m))
+        // Refresh conversations list
         fetchConversations()
       } else {
-        // Remove optimistic message on error
-        setMessages(prev => prev.filter(m => m.id !== tempMsg.id))
-        setNewMessage(msgText)
+        console.error('Send message failed:', data.error)
       }
     } catch (err) {
       console.error('Send message error:', err)
-      setMessages(prev => prev.filter(m => m.id !== tempMsg.id))
-      setNewMessage(msgText)
     }
     setSendingMessage(false)
   }
@@ -184,12 +157,25 @@ export function MessagesScreen() {
     setSelectedChat(userId)
     setSearchQuery('')
     setSearchResults([])
+    // Add to conversations if not already there
+    setConversations(prev => {
+      if (prev.some(c => c.user.id === userId)) return prev
+      const found = searchResults.find(u => u.id === userId)
+      if (found) {
+        return [{
+          user: found,
+          lastMessage: null,
+          unreadCount: 0,
+        }, ...prev]
+      }
+      return prev
+    })
   }
 
   // ─── Chat View ────────────────────────────────────────────────
   if (selectedChat) {
     const chatUser = conversations.find(c => c.user.id === selectedChat)?.user
-    const chatUserName = chatUser?.username || 'Chat'
+    const chatUserName = chatUser?.username || searchResults.find(u => u.id === selectedChat)?.username || 'Chat'
 
     return (
       <div className="min-h-[calc(100vh-8rem)] flex flex-col">
@@ -256,62 +242,11 @@ export function MessagesScreen() {
                     <span className={`text-[10px] ${isOwn ? 'text-white/50' : 'text-neutral-400'}`}>
                       {formatTime(msg.created_at)}
                     </span>
-                    {isOwn && (
-                      <svg
-                        className={`w-3.5 h-3.5 ${msg.seen ? 'text-blue-300' : 'text-white/30'}`}
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth={2.5}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        {msg.seen ? (
-                          <>
-                            <path d="M1 12l5 5L18 5" />
-                            <path d="M7 12l5 5L24 5" />
-                          </>
-                        ) : (
-                          <path d="M3 12l5 5L19 5" />
-                        )}
-                      </svg>
-                    )}
                   </div>
                 </div>
               </motion.div>
             )
           })}
-
-          {/* Typing Indicator */}
-          <AnimatePresence>
-            {showTyping && (
-              <motion.div
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 8 }}
-                className="flex justify-start"
-              >
-                <div className="bg-neutral-100 rounded-2xl rounded-bl-sm px-4 py-3 flex items-center gap-1">
-                  <motion.div
-                    className="w-1.5 h-1.5 bg-neutral-400 rounded-full"
-                    animate={{ y: [0, -4, 0] }}
-                    transition={{ duration: 0.6, repeat: Infinity, delay: 0 }}
-                  />
-                  <motion.div
-                    className="w-1.5 h-1.5 bg-neutral-400 rounded-full"
-                    animate={{ y: [0, -4, 0] }}
-                    transition={{ duration: 0.6, repeat: Infinity, delay: 0.15 }}
-                  />
-                  <motion.div
-                    className="w-1.5 h-1.5 bg-neutral-400 rounded-full"
-                    animate={{ y: [0, -4, 0] }}
-                    transition={{ duration: 0.6, repeat: Infinity, delay: 0.3 }}
-                  />
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
           <div ref={messagesEndRef} />
         </div>
 
@@ -414,7 +349,7 @@ export function MessagesScreen() {
         <div className="divide-y divide-neutral-50">
           {conversations.map((conv) => (
             <motion.button
-              key={conv.user.id}
+              key={conv.conversation_id || conv.user.id}
               onClick={() => handleSelectChat(conv.user.id)}
               whileTap={{ scale: 0.98 }}
               className="w-full flex items-center gap-3 px-4 py-3.5 hover:bg-neutral-50 transition-colors"

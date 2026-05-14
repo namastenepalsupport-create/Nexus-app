@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
     const page = parseInt(searchParams.get('page') || '0')
     const limit = parseInt(searchParams.get('limit') || '10')
     const userId = searchParams.get('userId')
-    const type = searchParams.get('type')
+    const mediaType = searchParams.get('type') // frontend sends ?type=video
 
     let query = supabase
       .from('posts')
@@ -24,8 +24,9 @@ export async function GET(req: NextRequest) {
       .order('created_at', { ascending: false })
       .range(page * limit, (page + 1) * limit - 1)
 
-    if (type) {
-      query = query.eq('type', type)
+    // Filter by media_type (database column is media_type, not type)
+    if (mediaType) {
+      query = query.eq('media_type', mediaType)
     }
 
     const { data: posts, error } = await query
@@ -38,9 +39,10 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ posts: [] })
     }
 
-    // Transform posts to include is_liked flag
+    // Transform posts to include is_liked flag and normalize media_type → type for frontend
     const transformedPosts = posts?.map(post => ({
       ...post,
+      type: post.media_type || 'text', // normalize for frontend compatibility
       is_liked: userId ? post.likes?.some((like: any) => like.user_id === userId) : false,
       likes: undefined,
     })) || []
@@ -56,7 +58,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const supabase = createClient(supabaseUrl, serviceKey)
-    const { user_id, media_url, caption, type } = await req.json()
+    const { user_id, media_url, caption, type, music_video_id, location } = await req.json()
 
     if (!user_id) {
       return NextResponse.json({ error: 'User ID is required' }, { status: 400 })
@@ -68,7 +70,9 @@ export async function POST(req: NextRequest) {
         user_id,
         media_url,
         caption,
-        type: type || 'text',
+        media_type: type || 'text', // database column is media_type
+        music_video_id: music_video_id || null,
+        location: location || null,
       })
       .select(`
         *,
