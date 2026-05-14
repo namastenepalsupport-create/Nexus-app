@@ -540,17 +540,7 @@ function StoriesBar({ isAuthenticated, onOpenStory }: { posts: Post[]; isAuthent
           </div>
         ))
       ) : otherStoryGroups.length === 0 ? (
-        Array.from({ length: 3 }).map((_, i) => (
-          <div key={i} className="flex-shrink-0 flex flex-col items-center gap-1 opacity-30">
-            <div className="w-14 h-14 rounded-full bg-neutral-200 flex items-center justify-center">
-              <svg className="w-6 h-6 text-neutral-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1}>
-                <rect x="2" y="2" width="20" height="20" rx="4" />
-                <circle cx="12" cy="12" r="3" />
-              </svg>
-            </div>
-            <span className="text-[10px] text-neutral-300">---</span>
-          </div>
-        ))
+        null
       ) : (
         otherStoryGroups.map((group) => (
           <button

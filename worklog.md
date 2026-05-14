@@ -25,3 +25,110 @@ Stage Summary:
 - Video player is now native-app-like (no browser controls, custom overlay controls)
 - Reels screen also updated with native video controls and double-tap like
 - All changes compile and lint successfully
+
+---
+Task ID: 2-b
+Agent: 2-b
+Task: Fix Story Section & Clean Up Top Navbar
+
+Work Log:
+- Read worklog.md to understand previous agent's work (Task 1: double-tap like, native video player)
+- Read home-feed.tsx and app-shell.tsx to understand current code before modifying
+- **Fix Story Section**: Replaced 3 gray placeholder circles in StoriesBar with `null` when no other user stories exist. The story bar now shows only "Your story" button when there are no stories from other users.
+- **Clean Up Top Navbar**: Removed the logout button and settings/setup gear button from the header. Kept only Logo, Notifications (heart), and Messages icons. Updated button styling to use `p-1.5 hover:bg-neutral-100 rounded-full transition-colors` for cleaner interaction. Removed unused `logout` from useAuthStore destructuring.
+- **Fix Bottom Navigation**: Updated bottom nav with:
+  - Larger icons (w-7 h-7 instead of w-6 h-6)
+  - Larger profile avatar (w-7 h-7 instead of w-6 h-6)
+  - Spring scale animation on active tabs using motion.div with `scale: 1.1`
+  - Active state: `text-black font-semibold`, Inactive: `text-neutral-400 font-normal`
+  - Label text size increased to `text-[11px]` from `text-[10px]`
+  - Nav bar height increased to h-16 from h-14 for better touch targets
+  - Button sizing changed to w-14 h-14 with rounded-xl
+- Removed unused `logout` variable from destructuring to avoid lint warnings
+- Lint check passed with no errors
+- Dev server compilation successful
+
+Stage Summary:
+- Story section no longer shows empty gray placeholder circles when no stories exist
+- Top navbar is cleaner with only Logo, Notifications, and Messages buttons
+- Bottom navigation has better active/inactive visual states with spring animations
+- All changes compile and lint successfully
+
+---
+Task ID: 2-a
+Agent: 2-a
+Task: Add Dark Mode to Nexus App
+
+Work Log:
+- Read worklog.md to understand previous agents' work (Task 1: double-tap like, native video player; Task 2-b: story section fix, navbar cleanup)
+- Installed `next-themes` package (v0.4.6)
+- Created ThemeProvider wrapper component at `/home/z/my-project/src/components/theme-provider.tsx` — a client component that wraps NextThemesProvider
+- Updated `/home/z/my-project/src/app/layout.tsx`:
+  - Added ThemeProvider import
+  - Wrapped body content with `<ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} disableTransitionOnChange>`
+  - Changed body classes from `bg-white text-black` to `bg-background text-foreground`
+- Updated `/home/z/my-project/src/app/globals.css`:
+  - Changed `body` base class from `bg-white` to `bg-background`
+  - Changed text selection to use `var(--accent)` instead of hardcoded rgba
+  - Changed image placeholder from `#f5f5f5` to `var(--muted)`
+  - Changed focus ring from `rgba(0, 0, 0, 0.3)` to `var(--ring)`
+  - Dark mode CSS variables already existed in oklch format (confirmed `.dark` class and `@custom-variant dark` were already present)
+- Updated `/home/z/my-project/src/components/nexus/settings-screen.tsx`:
+  - Replaced local `darkMode` state with `useTheme()` from next-themes
+  - `darkMode` is now derived as `theme === 'dark'`
+  - `toggleDarkMode` now uses `setTheme()` instead of manual class toggle
+  - Replaced all hardcoded colors with semantic tokens: `neutral-400` → `muted-foreground`, `neutral-50` → `secondary`, `neutral-100` → `border`/`accent`, `neutral-300` → `muted-foreground`, `neutral-500` → `muted-foreground`, `bg-black` → `bg-primary`, `bg-white` (modal) → `bg-card`
+- Updated `/home/z/my-project/src/components/nexus/app-shell.tsx`:
+  - Main wrapper: `bg-white` → `bg-background`, added `dark:shadow-neutral-900/50`
+  - Header: `bg-white/80` → `bg-background/80`, `border-neutral-100` → `border-border`
+  - Title: added `text-foreground`
+  - Bottom nav: `bg-white/80` → `bg-background/80`, `border-neutral-100` → `border-border`
+  - Nav buttons: `hover:bg-neutral-50` → `hover:bg-accent`
+  - Active nav: `text-black` → `text-foreground`
+  - Inactive nav: `text-neutral-400` → `text-muted-foreground`
+  - Profile avatar: `border-black` → `border-foreground`, `border-neutral-300` → `border-muted-foreground/40`, `bg-neutral-200` → `bg-muted`
+  - Header buttons: `hover:bg-neutral-100` → `hover:bg-accent`
+- Lint check passed with no errors
+- Dev server compilation successful
+
+Stage Summary:
+- Dark mode system fully implemented using next-themes with class strategy
+- ThemeProvider wraps the entire app in layout.tsx
+- Settings screen toggle now actually switches between light/dark themes using next-themes
+- All major UI components (app-shell, settings-screen) use semantic color tokens instead of hardcoded values
+- Dark mode CSS variables were already present in globals.css (oklch format)
+- App compiles and lints successfully
+
+---
+Task ID: 3
+Agent: main
+Task: Comprehensive UI polish - Profile page, Reels immersive mode, Typography, Skeleton loading
+
+Work Log:
+- Completely rewrote ProfileScreen with professional layout:
+  - Larger profile picture (86px) with ring border
+  - Stats section (Posts/Followers/Following) properly vertically centered with avatar
+  - Consistent font weights: bold for stats numbers, medium for labels at 13px
+  - Username at 15px bold, bio at 14px with proper line-height
+  - Better action buttons with `bg-secondary` / `bg-foreground` semantic colors
+  - 3-column post grid with 2px gap and staggered fade-in animation
+  - Video thumbnails with centered play icon in backdrop blur circle
+  - Like count badge with backdrop blur
+  - Sticky tabs with border-foreground active indicator
+  - Better empty states with circular icon backgrounds
+  - Skeleton loading component with realistic layout
+- Added immersive mode for Reels and Story Create screens:
+  - Header and bottom nav are hidden when viewing reels
+  - Reels screen now uses full h-screen height
+  - Added top gradient with close (X) button and "Reels" title
+  - Bottom info moved closer to bottom (bottom-6)
+- Dark mode integration with semantic tokens throughout profile screen
+- All changes compile and lint successfully
+
+Stage Summary:
+- Profile page now has Instagram-quality layout with proper alignment
+- Reels screen is fully immersive (no navbar/bottom nav)
+- Skeleton loading provides smooth perceived performance
+- Typography is consistent: bold 15px for names, 14px for bio, 13px for labels
+- 3-column post grid fills the layout properly
+- All components use semantic dark mode tokens

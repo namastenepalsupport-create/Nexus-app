@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useAuthStore } from '@/stores/auth-store'
+import { useAppStore } from '@/stores/app-store'
 import { HeartIcon, CommentIcon, ShareIcon, BookmarkIcon } from './nexus-icons'
 
 interface Reel {
@@ -156,7 +157,7 @@ function ReelCard({
   }, [reel.id, onToggleMute])
 
   return (
-    <div className="h-[calc(100vh-8rem)] snap-start relative bg-black flex items-center justify-center select-none">
+    <div className="h-screen snap-start relative bg-black flex items-center justify-center select-none">
       {reel.media_url && (
         <video
           ref={videoRef}
@@ -173,7 +174,20 @@ function ReelCard({
         />
       )}
 
-      {/* Overlay gradient */}
+      {/* Top gradient + Close button */}
+      <div className="absolute top-0 left-0 right-0 bg-gradient-to-b from-black/50 via-transparent to-transparent pt-3 pb-10 px-3 z-10 pointer-events-none">
+        <div className="flex items-center justify-between pointer-events-auto">
+          <button onClick={() => useAppStore.getState().navigateTo('home')} className="p-2 hover:bg-white/10 rounded-full transition-colors">
+            <svg className="w-6 h-6 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+          <span className="text-white font-bold text-base">Reels</span>
+          <div className="w-10" />
+        </div>
+      </div>
+
+      {/* Bottom gradient */}
       <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent pointer-events-none" />
 
       {/* Play/Pause overlay when paused */}
@@ -302,7 +316,7 @@ function ReelCard({
       </div>
 
       {/* Bottom Info */}
-      <div className="absolute bottom-14 left-3 right-16 z-10">
+      <div className="absolute bottom-6 left-3 right-16 z-10">
         <div className="flex items-center gap-2 mb-2">
           <div className="w-8 h-8 rounded-full bg-neutral-700 overflow-hidden">
             {reel.user?.profile_image ? (
@@ -386,7 +400,7 @@ export function ReelsScreen() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-[calc(100vh-8rem)]">
+      <div className="flex items-center justify-center h-screen">
         <div className="w-8 h-8 border-2 border-neutral-200 border-t-black rounded-full animate-spin" />
       </div>
     )
@@ -397,7 +411,7 @@ export function ReelsScreen() {
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
-        className="flex flex-col items-center justify-center min-h-[calc(100vh-8rem)] p-6 text-center"
+        className="flex flex-col items-center justify-center h-screen p-6 text-center"
       >
         <div className="w-20 h-20 rounded-full bg-neutral-100 flex items-center justify-center mb-4">
           <svg className="w-10 h-10 text-neutral-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1}>
@@ -415,7 +429,7 @@ export function ReelsScreen() {
     <div
       ref={containerRef}
       onScroll={handleScroll}
-      className="h-[calc(100vh-8rem)] overflow-y-auto snap-y snap-mandatory"
+      className="h-screen overflow-y-auto snap-y snap-mandatory"
       style={{ scrollbarWidth: 'none' }}
     >
       {reels.map((reel, index) => (

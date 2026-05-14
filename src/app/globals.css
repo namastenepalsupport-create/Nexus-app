@@ -116,7 +116,7 @@
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-white text-foreground;
+    @apply bg-background text-foreground;
   }
 }
 
@@ -144,13 +144,13 @@
 
 /* Text selection */
 ::selection {
-  background-color: rgba(0, 0, 0, 0.1);
+  background-color: var(--accent);
   color: inherit;
 }
 
 /* Image loading placeholder */
 img {
-  background-color: #f5f5f5;
+  background-color: var(--muted);
 }
 
 /* Video styling */
@@ -160,7 +160,7 @@ video {
 
 /* Focus ring style */
 *:focus-visible {
-  outline: 2px solid rgba(0, 0, 0, 0.3);
+  outline: 2px solid var(--ring);
   outline-offset: 2px;
   border-radius: 4px;
 }
