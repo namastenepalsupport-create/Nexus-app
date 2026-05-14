@@ -356,3 +356,28 @@ Stage Summary:
 - story_views viewed_at column error FIXED with fallback approach
 - VoiceMessageBubble gets duration from audio metadata when DB doesn't store it
 - Auto-migration runs on app startup to add any missing columns
+---
+Task ID: 1
+Agent: Main Agent
+Task: Fix "Song not found" problem - music search returning no results
+
+Work Log:
+- Diagnosed root cause: YouTube Data API key (`AIzaSyBsphLb8kt6kYN60uJhmsNmbsKHzq6mr0`) is INVALID - returns "API key not valid" error
+- All music searches were returning `{songs: []}` because the YouTube API was failing silently
+- Rewrote `/api/music/route.ts` with multi-strategy approach:
+  1. Try YouTube Data API first (if key is valid)
+  2. Fall back to web search via z-ai-web-dev-sdk (searches YouTube URLs)
+  3. Generic fallback queries if still no results
+- Improved `extractYouTubeSongs()` with better title cleaning and channel name extraction
+- Added 400ms debounce to music search in both story-create-screen.tsx and upload-screen.tsx
+- Added musicError state with retry button in music picker UIs
+- Improved empty state messaging ("No songs found. Try different keywords.")
+- Verified voice message duration column issue is handled by existing retry logic in messages API
+- Verified story_views viewed_at column is handled by existing fallback in stories API
+
+Stage Summary:
+- Music search now works reliably using web search fallback (no API key needed)
+- Tested: "nepali song trending" → 6 songs, "hindi song" → 8 songs, "narayan gopal" → 5 songs
+- Debounced search inputs prevent excessive API calls
+- Better error handling with retry buttons in UI
+- Voice messages work correctly (duration preserved in response even if DB column missing)

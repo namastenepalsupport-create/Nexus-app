@@ -100,10 +100,12 @@ export function UploadScreen() {
   const [musicResults, setMusicResults] = useState<MusicTrack[]>([])
   const [searching, setSearching] = useState(false)
   const [trendingMusic, setTrendingMusic] = useState<MusicTrack[]>([])
+  const [musicError, setMusicError] = useState('')
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   /* ---- load trending music on mount ---- */
   useEffect(() => {
@@ -121,16 +123,33 @@ export function UploadScreen() {
   const searchMusic = async (query: string) => {
     if (!query.trim()) {
       setMusicResults([])
+      setMusicError('')
       return
     }
-    setSearching(true)
-    try {
-      const res = await fetch(`/api/music?q=${encodeURIComponent(query)}`)
-      const data = await res.json()
-      if (res.ok) setMusicResults(data.songs || [])
-    } catch {} finally {
-      setSearching(false)
-    }
+    // Debounce: cancel previous timer, set new one
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
+    searchTimerRef.current = setTimeout(async () => {
+      setSearching(true)
+      setMusicError('')
+      try {
+        const res = await fetch(`/api/music?q=${encodeURIComponent(query)}`)
+        const data = await res.json()
+        if (res.ok) {
+          setMusicResults(data.songs || [])
+          if (!data.songs || data.songs.length === 0) {
+            setMusicError('No songs found. Try a different search.')
+          }
+        } else {
+          setMusicError('Search failed. Please try again.')
+          setMusicResults([])
+        }
+      } catch {
+        setMusicError('Network error. Please try again.')
+        setMusicResults([])
+      } finally {
+        setSearching(false)
+      }
+    }, 400) // 400ms debounce
   }
 
   /* ---- dismiss error after 5s ---- */
@@ -647,9 +666,19 @@ export function UploadScreen() {
                               <div className="flex items-center justify-center py-6">
                                 <div className="w-5 h-5 border-2 border-neutral-200 border-t-black rounded-full animate-spin" />
                               </div>
+                            ) : musicError ? (
+                              <div className="py-6 text-center">
+                                <p className="text-xs text-neutral-400">{musicError}</p>
+                                <button
+                                  onClick={() => searchMusic(musicSearch)}
+                                  className="text-xs text-black font-medium mt-1 hover:underline"
+                                >
+                                  Retry
+                                </button>
+                              </div>
                             ) : (musicSearch ? musicResults : trendingMusic).length === 0 ? (
                               <div className="py-6 text-center">
-                                <p className="text-xs text-neutral-400">{musicSearch ? 'No songs found' : 'Loading trending music...'}</p>
+                                <p className="text-xs text-neutral-400">{musicSearch ? 'No songs found. Try different keywords.' : 'Loading trending music...'}</p>
                               </div>
                             ) : (
                               (musicSearch ? musicResults : trendingMusic).map(song => (
@@ -773,9 +802,19 @@ export function UploadScreen() {
                               <div className="flex items-center justify-center py-6">
                                 <div className="w-5 h-5 border-2 border-neutral-200 border-t-black rounded-full animate-spin" />
                               </div>
+                            ) : musicError ? (
+                              <div className="py-6 text-center">
+                                <p className="text-xs text-neutral-400">{musicError}</p>
+                                <button
+                                  onClick={() => searchMusic(musicSearch)}
+                                  className="text-xs text-black font-medium mt-1 hover:underline"
+                                >
+                                  Retry
+                                </button>
+                              </div>
                             ) : (musicSearch ? musicResults : trendingMusic).length === 0 ? (
                               <div className="py-6 text-center">
-                                <p className="text-xs text-neutral-400">{musicSearch ? 'No songs found' : 'Loading trending music...'}</p>
+                                <p className="text-xs text-neutral-400">{musicSearch ? 'No songs found. Try different keywords.' : 'Loading trending music...'}</p>
                               </div>
                             ) : (
                               (musicSearch ? musicResults : trendingMusic).map(song => (
