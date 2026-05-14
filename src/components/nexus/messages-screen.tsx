@@ -5,8 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore } from '@/stores/app-store'
 import { BackIcon, SearchIcon, SendIcon, MicIcon, PlayIcon, PauseIcon, CloseIcon } from './nexus-icons'
-import { useWebRTC } from '@/hooks/use-webrtc'
-import { CallOverlay } from './call-overlay'
+import { useCall } from '@/context/call-context'
 
 interface Conversation {
   conversation_id?: string
@@ -23,7 +22,7 @@ interface ChatMessage {
   seen: boolean
   created_at: string
   sender?: { id: string; username: string; profile_image: string | null }
-  message_type?: 'text' | 'voice' | 'image'
+  message_type?: 'text' | 'voice' | 'image' | 'call_audio' | 'call_video' | 'story_reply'
   media_url?: string | null
   duration?: number
 }
@@ -43,6 +42,16 @@ function formatDuration(seconds: number) {
   const mins = Math.floor(seconds / 60)
   const secs = Math.floor(seconds % 60)
   return `${mins}:${secs.toString().padStart(2, '0')}`
+}
+
+// ─── Read Receipt Checkmark ──────────────────────────────────────
+function ReadReceipt({ seen, isOwn }: { seen: boolean; isOwn: boolean }) {
+  if (!isOwn) return null
+  return (
+    <span className={`text-[10px] ml-0.5 ${seen ? 'text-blue-400' : 'text-background/40'}`}>
+      {seen ? '✓✓' : '✓'}
+    </span>
+  )
 }
 
 // ─── Voice Message Bubble ──────────────────────────────────────
@@ -179,6 +188,81 @@ function VoiceMessageBubble({
   )
 }
 
+// ─── Call Log Bubble ────────────────────────────────────────────
+function CallLogBubble({ msg, isOwn }: { msg: ChatMessage; isOwn: boolean }) {
+  const isAudio = msg.message_type === 'call_audio'
+  const isVideo = msg.message_type === 'call_video'
+  const isMissed = msg.message?.toLowerCase().includes('missed') || msg.duration === 0
+  const callLabel = isAudio ? 'Audio call' : isVideo ? 'Video call' : 'Call'
+  const icon = isVideo ? '📹' : '📞'
+
+  return (
+    <motion.div
+      key={msg.id}
+      initial={{ opacity: 0, scale: 0.95 }}
+      animate={{ opacity: 1, scale: 1 }}
+      transition={{ duration: 0.2 }}
+      className="flex justify-center my-2"
+    >
+      <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-muted/60">
+        <span className="text-xs">{icon}</span>
+        <span className={`text-xs ${isMissed ? 'text-red-500 font-medium' : 'text-muted-foreground'}`}>
+          {isMissed
+            ? `Missed ${callLabel.toLowerCase()}`
+            : msg.duration && msg.duration > 0
+              ? `${callLabel} - ${formatDuration(msg.duration)}`
+              : callLabel
+          }
+        </span>
+        <span className="text-[10px] text-muted-foreground/60 ml-1">
+          {formatTime(msg.created_at)}
+        </span>
+      </div>
+    </motion.div>
+  )
+}
+
+// ─── Story Reply Bubble ─────────────────────────────────────────
+function StoryReplyBubble({ msg, isOwn }: { msg: ChatMessage; isOwn: boolean }) {
+  return (
+    <div className="space-y-1">
+      {/* Story reference header */}
+      <div className={`flex items-center gap-2 px-3 py-2 rounded-xl ${
+        isOwn
+          ? 'bg-white/10 border border-white/10'
+          : 'bg-gradient-to-r from-orange-500/10 via-pink-500/10 to-purple-500/10 border border-pink-500/10'
+      }`}>
+        {/* Gradient thumbnail placeholder */}
+        <div className={`w-8 h-10 rounded-md flex-shrink-0 overflow-hidden ${
+          isOwn
+            ? 'bg-gradient-to-br from-purple-400 to-pink-400'
+            : 'bg-gradient-to-br from-orange-400 to-pink-500'
+        }`}>
+          <div className="w-full h-full flex items-center justify-center">
+            <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4 text-white/80">
+              <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth={1.5} />
+              <path d="M10 8.5L16 12L10 15.5V8.5Z" fill="currentColor" />
+            </svg>
+          </div>
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className={`text-[10px] font-medium ${isOwn ? 'text-white/60' : 'text-pink-600'}`}>
+            Replied to your story
+          </p>
+        </div>
+      </div>
+      {/* Reply text */}
+      {msg.message && msg.message !== 'Story reply' && (
+        <p className={`text-sm break-words leading-relaxed ${
+          isOwn ? 'text-background' : 'text-foreground'
+        }`}>
+          {msg.message}
+        </p>
+      )}
+    </div>
+  )
+}
+
 // ─── Recording Indicator ───────────────────────────────────────
 function RecordingIndicator({
   elapsedTime,
@@ -239,18 +323,8 @@ export function MessagesScreen() {
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  // WebRTC calling
-  const {
-    callState,
-    callType,
-    callerName: callCallerName,
-    localStream,
-    remoteStream,
-    startCall,
-    answerCall,
-    endCall,
-    rejectCall,
-  } = useWebRTC(user?.id || '')
+  // WebRTC calling - uses global call context
+  const { startCall } = useCall()
 
   // Voice recording state
   const [isRecording, setIsRecording] = useState(false)
@@ -258,6 +332,9 @@ export function MessagesScreen() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const recordingStartTimeRef = useRef<number>(0)
+
+  // Track which chats we've marked as read
+  const markedReadRef = useRef<Set<string>>(new Set())
 
   // Auto-open chat when navigating from profile with selectedUserId
   useEffect(() => {
@@ -294,7 +371,10 @@ export function MessagesScreen() {
 
   // Fetch messages when selecting a chat
   useEffect(() => {
-    if (selectedChat) fetchMessages()
+    if (selectedChat) {
+      fetchMessages()
+      markMessagesAsRead(selectedChat)
+    }
   }, [selectedChat])
 
   // Polling for new messages
@@ -352,15 +432,39 @@ export function MessagesScreen() {
     }
   }, [user, selectedChat])
 
+  // Mark messages as read by updating last_read_at
+  const markMessagesAsRead = useCallback(async (otherUserId: string) => {
+    if (!user || markedReadRef.current.has(otherUserId)) return
+    try {
+      const res = await fetch('/api/messages', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: user.id, otherUserId }),
+      })
+      if (res.ok) {
+        markedReadRef.current.add(otherUserId)
+        // Clear unread count in local conversations state
+        setConversations(prev =>
+          prev.map(c =>
+            c.user.id === otherUserId ? { ...c, unreadCount: 0 } : c
+          )
+        )
+      }
+    } catch (err) {
+      console.error('Mark messages as read error:', err)
+    }
+  }, [user])
+
   const handleSendMessage = async () => {
     if (!newMessage.trim() || !user || !selectedChat || sendingMessage) return
     setSendingMessage(true)
     const msgText = newMessage.trim()
     setNewMessage('')
 
-    // Optimistic update
+    // Optimistic update with proper temp ID
+    const tempId = `temp-${user.id}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     const tempMsg: ChatMessage = {
-      id: `temp-${Date.now()}`,
+      id: tempId,
       sender_id: user.id,
       receiver_id: selectedChat,
       message: msgText,
@@ -377,8 +481,9 @@ export function MessagesScreen() {
         body: JSON.stringify({ sender_id: user.id, receiver_id: selectedChat, message: msgText }),
       })
       const data = await res.json()
-      if (res.ok) {
-        setMessages(prev => prev.map(m => m.id === tempMsg.id ? { ...data.message } : m))
+      if (res.ok && data.message) {
+        // Replace temp message with server response, preserving the mapping by temp ID
+        setMessages(prev => prev.map(m => m.id === tempId ? { ...data.message } : m))
         fetchConversations()
       } else {
         console.error('Send message failed:', data.error)
@@ -460,6 +565,9 @@ export function MessagesScreen() {
     if (!user || !selectedChat || sendingMessage) return
     setSendingMessage(true)
 
+    // Save duration before any async operations
+    const savedDuration = duration
+
     try {
       // Upload audio blob
       const formData = new FormData()
@@ -481,9 +589,10 @@ export function MessagesScreen() {
 
       const mediaUrl = uploadData.url
 
-      // Optimistic update
+      // Optimistic update with proper temp ID and preserved duration
+      const tempId = `temp-voice-${user.id}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
       const tempMsg: ChatMessage = {
-        id: `temp-voice-${Date.now()}`,
+        id: tempId,
         sender_id: user.id,
         receiver_id: selectedChat,
         message: '🎤 Voice message',
@@ -491,7 +600,7 @@ export function MessagesScreen() {
         created_at: new Date().toISOString(),
         message_type: 'voice',
         media_url: mediaUrl,
-        duration: duration,
+        duration: savedDuration,
       }
       setMessages(prev => [...prev, tempMsg])
 
@@ -505,12 +614,21 @@ export function MessagesScreen() {
           message: 'Voice message',
           message_type: 'voice',
           media_url: mediaUrl,
-          duration: duration,
+          duration: savedDuration,
         }),
       })
       const data = await res.json()
-      if (res.ok) {
-        setMessages(prev => prev.map(m => m.id === tempMsg.id ? { ...data.message } : m))
+      if (res.ok && data.message) {
+        // Replace temp message with server response, preserving duration if server doesn't return it
+        setMessages(prev => prev.map(m => {
+          if (m.id !== tempId) return m
+          return {
+            ...data.message,
+            // Preserve duration from local state if server response is missing it
+            duration: data.message.duration ?? savedDuration,
+            media_url: data.message.media_url ?? mediaUrl,
+          }
+        }))
         fetchConversations()
       } else {
         console.error('Send voice message failed:', data.error)
@@ -535,6 +653,8 @@ export function MessagesScreen() {
 
   const handleSelectChat = (userId: string) => {
     setSelectedChat(userId)
+    // Reset the marked-read ref so we re-mark on open
+    markedReadRef.current.delete(userId)
     setSearchQuery('')
     setSearchResults([])
     setConversations(prev => {
@@ -558,12 +678,15 @@ export function MessagesScreen() {
 
     return (
     <>
-    <div className="min-h-[calc(100vh-8rem)] flex flex-col">
-        {/* Chat Header */}
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-border bg-background/80">
+    <div className="h-[calc(100vh-8rem)] flex flex-col">
+        {/* Chat Header - FIXED at top */}
+        <div className="flex-shrink-0 flex items-center gap-3 px-4 py-3 border-b border-border bg-background/80 backdrop-blur-sm">
           <motion.button
             whileTap={{ scale: 0.9 }}
-            onClick={() => setSelectedChat(null)}
+            onClick={() => {
+              setSelectedChat(null)
+              setMessages([])
+            }}
             className="p-1.5 hover:bg-accent rounded-full transition-colors"
           >
             <BackIcon className="w-5 h-5" />
@@ -612,7 +735,7 @@ export function MessagesScreen() {
           </div>
         </div>
 
-        {/* Messages Area */}
+        {/* Messages Area - ONLY scrollable section */}
         <div className="flex-1 overflow-y-auto p-4 space-y-2">
           {messages.length === 0 && (
             <motion.div
@@ -629,6 +752,14 @@ export function MessagesScreen() {
           {messages.map((msg) => {
             const isOwn = msg.sender_id === user?.id
             const isVoice = msg.message_type === 'voice' && msg.media_url
+            const isCallLog = msg.message_type === 'call_audio' || msg.message_type === 'call_video'
+            const isStoryReply = msg.message_type === 'story_reply'
+
+            // Call log entries are centered system messages
+            if (isCallLog) {
+              return <CallLogBubble key={msg.id} msg={msg} isOwn={isOwn} />
+            }
+
             return (
               <motion.div
                 key={msg.id}
@@ -639,14 +770,16 @@ export function MessagesScreen() {
               >
                 <div
                   className={`${
-                    isVoice ? 'min-w-[200px]' : 'max-w-[75%]'
+                    isVoice ? 'min-w-[200px]' : isStoryReply ? 'max-w-[80%]' : 'max-w-[75%]'
                   } px-4 py-2.5 ${
                     isOwn
                       ? 'bg-foreground text-background rounded-2xl rounded-br-sm'
                       : 'bg-secondary text-secondary-foreground rounded-2xl rounded-bl-sm'
                   }`}
                 >
-                  {isVoice ? (
+                  {isStoryReply ? (
+                    <StoryReplyBubble msg={msg} isOwn={isOwn} />
+                  ) : isVoice ? (
                     <VoiceMessageBubble
                       mediaUrl={msg.media_url!}
                       duration={msg.duration || 0}
@@ -659,6 +792,7 @@ export function MessagesScreen() {
                     <span className={`text-[10px] ${isOwn ? 'text-background/50' : 'text-muted-foreground'}`}>
                       {formatTime(msg.created_at)}
                     </span>
+                    <ReadReceipt seen={msg.seen} isOwn={isOwn} />
                   </div>
                 </div>
               </motion.div>
@@ -667,8 +801,8 @@ export function MessagesScreen() {
           <div ref={messagesEndRef} />
         </div>
 
-        {/* Message Input */}
-        <div className="px-4 py-3 border-t border-border bg-background">
+        {/* Message Input - FIXED at bottom */}
+        <div className="flex-shrink-0 px-4 py-3 border-t border-border bg-background">
           <AnimatePresence mode="wait">
             {isRecording ? (
               <RecordingIndicator
@@ -715,17 +849,6 @@ export function MessagesScreen() {
         </div>
       </div>
 
-      {/* Call Overlay */}
-      <CallOverlay
-        callState={callState}
-        callType={callType}
-        callerName={callCallerName || chatUserName}
-        localStream={localStream}
-        remoteStream={remoteStream}
-        onAnswer={answerCall}
-        onReject={rejectCall}
-        onEnd={endCall}
-      />
     </>
     )
   }

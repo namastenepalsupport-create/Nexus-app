@@ -222,7 +222,7 @@ export function StoryCreateScreen() {
                 className="relative rounded-2xl overflow-hidden bg-neutral-100"
               >
                 {/* Story aspect ratio 9:16 preview */}
-                <div className="aspect-[9/16] max-h-[400px] mx-auto bg-black rounded-2xl overflow-hidden relative">
+                <div className="aspect-[9/16] max-h-[400px] mx-auto bg-neutral-950 rounded-2xl overflow-hidden relative">
                   {mediaType === 'video' ? (
                     <video
                       ref={videoRef}
@@ -230,10 +230,10 @@ export function StoryCreateScreen() {
                       onLoadedMetadata={handleVideoLoaded}
                       playsInline
                       muted
-                      className="w-full h-full object-contain"
+                      className="w-full h-full object-contain bg-neutral-950"
                     />
                   ) : (
-                    <img src={preview} alt="Preview" className="w-full h-full object-cover" />
+                    <img src={preview} alt="Preview" className="w-full h-full object-cover bg-neutral-950" />
                   )}
 
                   {/* Caption overlay preview */}

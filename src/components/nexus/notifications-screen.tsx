@@ -86,6 +86,16 @@ export function NotificationsScreen() {
     if (user) fetchNotifications()
   }, [user])
 
+  // Auto-mark all as read after viewing (1.5s delay)
+  useEffect(() => {
+    if (!loading && notifications.some(n => !n.read)) {
+      const timer = setTimeout(() => {
+        handleMarkRead()
+      }, 1500)
+      return () => clearTimeout(timer)
+    }
+  }, [loading, notifications])
+
   const fetchNotifications = useCallback(async () => {
     if (!user) return
     try {

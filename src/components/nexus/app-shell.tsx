@@ -19,6 +19,8 @@ import { SplashScreen } from './splash-screen'
 import { LoginScreen } from './login-screen'
 import { RegisterScreen } from './register-screen'
 import { StoryCreateScreen } from './story-create-screen'
+import { CallOverlay } from './call-overlay'
+import { useCall } from '@/context/call-context'
 
 const navItems = [
   { id: 'home' as const, icon: HomeIcon, label: 'Home' },
@@ -31,6 +33,7 @@ const navItems = [
 export function AppShell() {
   const { currentPage, navigateTo } = useAppStore()
   const { user, isAuthenticated, isLoading, authView, setUser, setSession, setLoading, setAuthView } = useAuthStore()
+  const { callState, callType, callerName, localStream, remoteStream, answerCall, rejectCall, endCall } = useCall()
 
   // Initialize auth from localStorage
   useEffect(() => {
@@ -232,6 +235,67 @@ export function AppShell() {
           </button>
         </div>
       </nav>
+      )}
+
+      {/* Global Incoming Call Banner */}
+      <AnimatePresence>
+        {callState === 'incoming' && (
+          <motion.div
+            key="incoming-call-banner"
+            initial={{ y: -100 }}
+            animate={{ y: 0 }}
+            exit={{ y: -100 }}
+            transition={{ type: 'spring', stiffness: 300, damping: 25 }}
+            className="fixed top-0 left-0 right-0 z-[200] bg-neutral-900 text-white px-4 py-3 flex items-center justify-between safe-area-top max-w-lg mx-auto"
+          >
+            <div className="flex items-center gap-3">
+              <motion.div
+                animate={{ scale: [1, 1.1, 1] }}
+                transition={{ duration: 1.5, repeat: Infinity }}
+                className="w-10 h-10 rounded-full bg-gradient-to-br from-green-500 to-emerald-600 flex items-center justify-center"
+              >
+                <span className="text-lg font-bold">{callerName?.[0]?.toUpperCase() || '?'}</span>
+              </motion.div>
+              <div>
+                <p className="text-sm font-semibold">{callerName}</p>
+                <p className="text-xs text-neutral-400">{callType === 'video' ? 'Video Call' : 'Audio Call'} · Incoming...</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={rejectCall}
+                className="w-10 h-10 rounded-full bg-red-500 flex items-center justify-center active:scale-90 transition-transform"
+              >
+                <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5 text-white">
+                  <path d="M18.5 5.5L5.5 18.5" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" />
+                  <path d="M5.5 5.5L18.5 18.5" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" />
+                </svg>
+              </button>
+              <button
+                onClick={answerCall}
+                className="w-10 h-10 rounded-full bg-green-500 flex items-center justify-center active:scale-90 transition-transform"
+              >
+                <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5 text-white">
+                  <path d="M22 16.92V19.92C22 20.48 21.56 20.93 21 20.97C20.17 21.03 19.35 20.99 18.55 20.84C16.87 20.51 15.29 19.83 13.9 18.85C12.62 17.96 11.51 16.87 10.62 15.59C9.64 14.2 8.96 12.62 8.63 10.94C8.48 10.14 8.44 9.32 8.5 8.49C8.54 7.93 8.99 7.5 9.55 7.5H12.55C13.02 7.5 13.42 7.84 13.49 8.3C13.55 8.74 13.66 9.17 13.81 9.58C13.93 9.9 13.85 10.26 13.6 10.5L12.31 11.79C13.13 13.3 14.39 14.56 15.9 15.38L17.19 14.09C17.43 13.85 17.79 13.77 18.11 13.89C18.52 14.04 18.95 14.15 19.39 14.21C19.86 14.28 20.2 14.68 20.2 15.15V16.92H22Z" fill="currentColor" />
+                </svg>
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Full CallOverlay for outgoing and connected states */}
+      {(callState === 'outgoing' || callState === 'connected') && (
+        <CallOverlay
+          callState={callState}
+          callType={callType}
+          callerName={callerName}
+          localStream={localStream}
+          remoteStream={remoteStream}
+          onAnswer={answerCall}
+          onReject={rejectCall}
+          onEnd={endCall}
+        />
       )}
     </div>
   )

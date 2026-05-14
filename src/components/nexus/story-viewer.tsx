@@ -13,6 +13,18 @@ interface StoryViewerProps {
 
 const REACTION_EMOJIS = ['❤️', '😂', '😮', '😢', '👏', '🔥', '💕', '🎉']
 
+function truncateTitle(title: string, maxLen = 25): string {
+  if (!title) return 'Music'
+  let cleaned = title
+    .replace(/\s*[\(\[](official|music video|lyric|audio|hd|4k)[\)\]]/gi, '')
+    .replace(/\s*[-|–]\s*(official|music video|lyric video|audio).*$/gi, '')
+    .trim()
+  if (cleaned.length > maxLen) {
+    cleaned = cleaned.substring(0, maxLen).trim() + '...'
+  }
+  return cleaned
+}
+
 export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryViewerProps) {
   const { user } = useAuthStore()
   const [groupIndex, setGroupIndex] = useState(initialGroupIndex)
@@ -24,6 +36,8 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
   const [reactionSent, setReactionSent] = useState<string | null>(null)
   const [showViewers, setShowViewers] = useState(false)
   const [audioEnabled, setAudioEnabled] = useState(true)
+  const [replyText, setReplyText] = useState('')
+  const [replySent, setReplySent] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const timerRef = useRef<NodeJS.Timeout | null>(null)
@@ -301,7 +315,7 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
           <img
             src={currentStory.media_url}
             alt=""
-            className="w-full h-full object-contain"
+            className="w-full h-full object-contain bg-neutral-950"
           />
         )}
 
@@ -407,11 +421,11 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
               <div className="flex-1 min-w-0 overflow-hidden">
                 <div className={`flex ${audioEnabled ? 'animate-marquee' : ''}`}>
                   <span className="text-white text-xs font-medium whitespace-nowrap flex-shrink-0">
-                    ♪ {currentStory.music_title || 'Music'}{currentStory.music_artist ? ` — ${currentStory.music_artist}` : ''}
+                    ♪ {truncateTitle(currentStory.music_title || 'Music')}{currentStory.music_artist ? ` — ${currentStory.music_artist}` : ''}
                   </span>
                   {audioEnabled && (
                     <span className="text-white text-xs font-medium whitespace-nowrap flex-shrink-0 ml-6">
-                      ♪ {currentStory.music_title || 'Music'}{currentStory.music_artist ? ` — ${currentStory.music_artist}` : ''}
+                      ♪ {truncateTitle(currentStory.music_title || 'Music')}{currentStory.music_artist ? ` — ${currentStory.music_artist}` : ''}
                     </span>
                   )}
                 </div>
@@ -449,9 +463,37 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
             </button>
             <input
               type="text"
+              value={replyText}
+              onChange={e => setReplyText(e.target.value)}
+              onKeyDown={async (e) => {
+                if (e.key === 'Enter' && replyText.trim() && user && currentStory) {
+                  e.preventDefault()
+                  try {
+                    await fetch('/api/messages', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        sender_id: user.id,
+                        receiver_id: currentStory.user_id,
+                        message: replyText.trim(),
+                        message_type: 'story_reply',
+                        reference_id: currentStory.id,
+                      }),
+                    })
+                    setReplyText('')
+                    setReplySent(true)
+                    setTimeout(() => setReplySent(false), 2000)
+                  } catch (err) {
+                    console.error('Story reply error:', err)
+                  }
+                }
+              }}
               placeholder={`Reply to ${currentGroup.user.username}...`}
               className="flex-1 px-4 py-2.5 bg-white/10 backdrop-blur-sm rounded-full text-white text-sm placeholder:text-white/40 outline-none border border-white/10 focus:border-white/30"
             />
+            {replySent && (
+              <span className="text-white/60 text-xs absolute -top-5 left-1/2 -translate-x-1/2">Sent</span>
+            )}
             <button
               onClick={() => sendReaction('❤️')}
               className="w-10 h-10 rounded-full bg-white/10 backdrop-blur-sm flex items-center justify-center hover:bg-white/20 transition-colors"
@@ -513,7 +555,7 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
         <iframe
           ref={iframeRef}
           key={`${currentStory?.id}-${musicVideoId}`}
-          src={`https://www.youtube.com/embed/${musicVideoId}?autoplay=1&mute=0&controls=0&loop=1&playlist=${musicVideoId}&enablejsapi=1`}
+          src={`https://www.youtube.com/embed/${musicVideoId}?autoplay=1&mute=0&controls=0&loop=1&playlist=${musicVideoId}&enablejsapi=1&start=0&end=30`}
           className="absolute w-0 h-0 opacity-0 pointer-events-none"
           allow="autoplay"
           title="Story music player"

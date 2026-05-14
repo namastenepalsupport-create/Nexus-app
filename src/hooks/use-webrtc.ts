@@ -23,6 +23,8 @@ const ICE_SERVERS: RTCConfiguration = {
   ]
 }
 
+export type { CallType, CallState, IncomingCallData }
+
 export function useWebRTC(userId: string) {
   const [callState, setCallState] = useState<CallState>('idle')
   const [incomingCall, setIncomingCall] = useState<IncomingCallData | null>(null)
@@ -76,7 +78,6 @@ export function useWebRTC(userId: string) {
           setCallState('connected')
         } catch (err) {
           console.error('Error setting remote answer:', err)
-          // If m-line order mismatch, try renegotiation
           cleanup()
         }
       }
@@ -104,7 +105,8 @@ export function useWebRTC(userId: string) {
 
   /**
    * Sort media tracks so audio always comes before video.
-   * This ensures consistent m-line ordering in SDP offers/answers.
+   * This ensures consistent m-line ordering in SDP offers.
+   * Used only when creating offers (startCall).
    */
   const addTracksInOrder = useCallback((pc: RTCPeerConnection, stream: MediaStream) => {
     const tracks = stream.getTracks()
@@ -144,14 +146,18 @@ export function useWebRTC(userId: string) {
 
       pc.oniceconnectionstatechange = () => {
         if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected') {
-          // Attempt ICE restart
           if (pc.iceConnectionState === 'failed') {
             pc.restartIce()
           }
         }
       }
 
-      const offer = await pc.createOffer()
+      // Create offer with offerToReceiveAudio/Video to ensure correct m-lines
+      const offerOptions: RTCOfferOptions = {
+        offerToReceiveAudio: true,
+        offerToReceiveVideo: type === 'video',
+      }
+      const offer = await pc.createOffer(offerOptions)
       await pc.setLocalDescription(offer)
 
       socketRef.current?.emit('call-offer', {
@@ -202,15 +208,29 @@ export function useWebRTC(userId: string) {
         }
       }
 
-      // CRITICAL: Set remote description (the offer) BEFORE adding local tracks.
-      // This ensures the answer's m-line order matches the offer's m-line order.
-      // Adding tracks before setRemoteDescription can cause m-line mismatch errors.
+      // CRITICAL: Set remote description (the offer) FIRST.
+      // This creates transceivers matching the offer's m-line order.
       await pc.setRemoteDescription(new RTCSessionDescription(incomingCall.offer))
 
-      // NOW add local tracks in consistent order (audio before video)
-      // After setRemoteDescription, the PC knows the offer's m-line structure,
-      // so adding tracks will correctly associate them with existing transceivers.
-      addTracksInOrder(pc, stream)
+      // Instead of addTrack (which creates NEW transceivers and breaks m-line order),
+      // use the EXISTING transceivers created by setRemoteDescription.
+      // We replace their sender tracks with our local tracks.
+      const transceivers = pc.getTransceivers()
+      for (const transceiver of transceivers) {
+        if (transceiver.receiver.track.kind === 'audio') {
+          const audioTrack = stream.getAudioTracks()[0]
+          if (audioTrack) {
+            await transceiver.sender.replaceTrack(audioTrack)
+            transceiver.direction = 'sendrecv'
+          }
+        } else if (transceiver.receiver.track.kind === 'video' && incomingCall.callType === 'video') {
+          const videoTrack = stream.getVideoTracks()[0]
+          if (videoTrack) {
+            await transceiver.sender.replaceTrack(videoTrack)
+            transceiver.direction = 'sendrecv'
+          }
+        }
+      }
 
       const answer = await pc.createAnswer()
       await pc.setLocalDescription(answer)
@@ -225,7 +245,7 @@ export function useWebRTC(userId: string) {
       console.error('Failed to answer call:', err)
       cleanup()
     }
-  }, [incomingCall, cleanup, addTracksInOrder])
+  }, [incomingCall, cleanup])
 
   const endCall = useCallback(() => {
     const targetId = incomingCall?.callerId

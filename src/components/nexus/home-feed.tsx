@@ -32,6 +32,19 @@ interface Post {
   comment_restriction?: 'everyone' | 'followers' | 'off'
 }
 
+function truncateTitle(title: string, maxLen = 25): string {
+  if (!title) return 'Music'
+  // Remove YouTube suffixes like "- Official Music Video", "(Official)", etc.
+  let cleaned = title
+    .replace(/\s*[\(\[](official|music video|lyric|audio|hd|4k)[\)\]]/gi, '')
+    .replace(/\s*[-|–]\s*(official|music video|lyric video|audio).*$/gi, '')
+    .trim()
+  if (cleaned.length > maxLen) {
+    cleaned = cleaned.substring(0, maxLen).trim() + '...'
+  }
+  return cleaned
+}
+
 function formatTimeAgo(date: string) {
   const now = new Date()
   const past = new Date(date)
@@ -699,7 +712,7 @@ function MusicBar({
   const [isPlaying, setIsPlaying] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
 
-  const displayTitle = musicTitle || 'Music'
+  const displayTitle = truncateTitle(musicTitle || 'Music')
   const displayArtist = musicArtist || ''
   const fullText = displayArtist ? `${displayTitle} — ${displayArtist}` : displayTitle
 
@@ -821,7 +834,7 @@ function MusicBar({
         {musicVideoId && isPlaying && (
           <iframe
             key={`${musicVideoId}-${isPlaying ? 'play' : 'pause'}`}
-            src={`https://www.youtube.com/embed/${musicVideoId}?autoplay=1&mute=0&controls=0&loop=1&playlist=${musicVideoId}&enablejsapi=1`}
+            src={`https://www.youtube.com/embed/${musicVideoId}?autoplay=1&mute=0&controls=0&loop=1&playlist=${musicVideoId}&enablejsapi=1&start=0&end=30`}
             className="absolute w-0 h-0 opacity-0 pointer-events-none"
             allow="autoplay"
             title="Music player"

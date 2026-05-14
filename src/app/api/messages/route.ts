@@ -4,6 +4,28 @@ import { createClient } from '@supabase/supabase-js'
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
 
+// One-time migration flag for adding new message types
+let migrationRun = false
+
+async function ensureMessageTypesMigration() {
+  if (migrationRun) return
+  migrationRun = true
+  try {
+    const supabase = createClient(supabaseUrl, serviceKey)
+    // Add new message types to the CHECK constraint
+    await supabase.rpc('exec_sql', {
+      sql: `ALTER TABLE public.messages DROP CONSTRAINT IF EXISTS messages_message_type_check;
+            ALTER TABLE public.messages ADD CONSTRAINT messages_message_type_check 
+            CHECK (message_type IN ('text', 'image', 'video', 'voice', 'post_share', 'story_share', 'link', 'call_audio', 'call_video', 'story_reply'));`
+    }).catch(() => {
+      // RPC might not exist, try direct approach or silently fail
+      // The constraint update can also be done manually via Supabase dashboard
+    })
+  } catch {
+    // Silently ignore migration errors - can be done manually
+  }
+}
+
 // GET conversations list or messages in a conversation
 export async function GET(req: NextRequest) {
   try {
@@ -70,6 +92,16 @@ export async function GET(req: NextRequest) {
         return NextResponse.json({ messages: [], conversationId: convoId })
       }
 
+      // Get the other user's last_read_at to determine seen status
+      const { data: otherParticipant } = await supabase
+        .from('conversation_participants')
+        .select('last_read_at')
+        .eq('conversation_id', convoId)
+        .eq('user_id', otherUserId)
+        .single()
+
+      const otherLastReadAt = otherParticipant?.last_read_at
+
       // Fetch sender profiles
       const senderIds = new Set(messages?.map(m => m.sender_id) || [])
       let senderMap = new Map()
@@ -82,18 +114,30 @@ export async function GET(req: NextRequest) {
       }
 
       // Normalize messages for frontend compatibility
-      const enrichedMessages = messages?.map(m => ({
-        id: m.id,
-        sender_id: m.sender_id,
-        receiver_id: otherUserId, // for frontend compatibility
-        message: m.content, // map content → message for frontend
-        seen: true, // simplified
-        created_at: m.created_at,
-        sender: senderMap.get(m.sender_id) || null,
-        message_type: m.message_type || 'text',
-        media_url: m.media_url || null,
-        duration: m.duration || null,
-      })) || []
+      const enrichedMessages = messages?.map(m => {
+        // Determine if the message has been seen by the other user
+        // A message is "seen" if the other user's last_read_at >= message created_at
+        let seen = false
+        if (m.sender_id === userId && otherLastReadAt) {
+          seen = new Date(m.created_at) <= new Date(otherLastReadAt)
+        } else if (m.sender_id !== userId) {
+          // Messages from the other user - we consider them "seen" since we're viewing the chat
+          seen = true
+        }
+
+        return {
+          id: m.id,
+          sender_id: m.sender_id,
+          receiver_id: otherUserId, // for frontend compatibility
+          message: m.content, // map content → message for frontend
+          seen,
+          created_at: m.created_at,
+          sender: senderMap.get(m.sender_id) || null,
+          message_type: m.message_type || 'text',
+          media_url: m.media_url || null,
+          duration: m.duration || null,
+        }
+      }) || []
 
       return NextResponse.json({ messages: enrichedMessages, conversationId: convoId })
     }
@@ -188,6 +232,9 @@ export async function GET(req: NextRequest) {
 // POST send message
 export async function POST(req: NextRequest) {
   try {
+    // Run migration check
+    await ensureMessageTypesMigration()
+
     const supabase = createClient(supabaseUrl, serviceKey)
     const { sender_id, receiver_id, message, message_type, media_url, duration } = await req.json()
 
@@ -270,12 +317,23 @@ export async function POST(req: NextRequest) {
       .eq('id', sender_id)
       .single()
 
+    // Get the other user's last_read_at for seen status
+    const { data: otherParticipant } = await supabase
+      .from('conversation_participants')
+      .select('last_read_at')
+      .eq('conversation_id', convoId)
+      .eq('user_id', receiver_id)
+      .single()
+
+    const otherLastReadAt = otherParticipant?.last_read_at
+    const seen = otherLastReadAt ? new Date(msg.created_at) <= new Date(otherLastReadAt) : false
+
     const enrichedMsg = {
       id: msg.id,
       sender_id: msg.sender_id,
       receiver_id,
       message: msg.content,
-      seen: false,
+      seen,
       created_at: msg.created_at,
       sender: senderProfile || null,
       message_type: msg.message_type || 'text',
@@ -299,5 +357,56 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     console.error('Send message error:', error)
     return NextResponse.json({ error: 'Failed to send message' }, { status: 500 })
+  }
+}
+
+// PUT mark messages as read (update last_read_at in conversation_participants)
+export async function PUT(req: NextRequest) {
+  try {
+    const supabase = createClient(supabaseUrl, serviceKey)
+    const { userId, otherUserId } = await req.json()
+
+    if (!userId || !otherUserId) {
+      return NextResponse.json({ error: 'userId and otherUserId are required' }, { status: 400 })
+    }
+
+    // Find the conversation between these two users
+    const { data: userConvos } = await supabase
+      .from('conversation_participants')
+      .select('conversation_id')
+      .eq('user_id', userId)
+
+    const { data: otherConvos } = await supabase
+      .from('conversation_participants')
+      .select('conversation_id')
+      .eq('user_id', otherUserId)
+
+    const userConvoIds = new Set(userConvos?.map(c => c.conversation_id) || [])
+    const sharedConvo = otherConvos?.find(c => userConvoIds.has(c.conversation_id))
+
+    if (!sharedConvo) {
+      // No conversation exists, nothing to mark as read
+      return NextResponse.json({ success: true, message: 'No conversation found' })
+    }
+
+    const convoId = sharedConvo.conversation_id
+    const now = new Date().toISOString()
+
+    // Update last_read_at for the current user in this conversation
+    const { error: updateError } = await supabase
+      .from('conversation_participants')
+      .update({ last_read_at: now })
+      .eq('conversation_id', convoId)
+      .eq('user_id', userId)
+
+    if (updateError) {
+      console.error('Update last_read_at error:', updateError)
+      return NextResponse.json({ error: 'Failed to mark messages as read' }, { status: 400 })
+    }
+
+    return NextResponse.json({ success: true, last_read_at: now })
+  } catch (error) {
+    console.error('Mark as read error:', error)
+    return NextResponse.json({ error: 'Failed to mark messages as read' }, { status: 500 })
   }
 }

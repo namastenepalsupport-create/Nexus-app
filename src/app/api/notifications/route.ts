@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'User ID is required' }, { status: 400 })
     }
 
-    const { data: notifications, error } = await supabase
+    let { data: notifications, error } = await supabase
       .from('notifications')
       .select(`
         *,
@@ -26,6 +26,46 @@ export async function GET(req: NextRequest) {
       .limit(50)
 
     if (error) return NextResponse.json({ error: error.message }, { status: 400 })
+
+    // Deduplicate follow notifications: keep only the latest per actor,
+    // and only if the follow relationship still exists
+    if (notifications && notifications.length > 0) {
+      const followNotifs = notifications.filter(n => n.type === 'follow')
+      const otherNotifs = notifications.filter(n => n.type !== 'follow')
+
+      if (followNotifs.length > 0) {
+        // Group follow notifications by actor_id, keep only the latest per actor
+        const latestFollowByActor = new Map<string, typeof notifications[0]>()
+        for (const n of followNotifs) {
+          const existing = latestFollowByActor.get(n.actor_id)
+          if (!existing || new Date(n.created_at) > new Date(existing.created_at)) {
+            latestFollowByActor.set(n.actor_id, n)
+          }
+        }
+
+        // Check which follow relationships still exist
+        const actorIds = Array.from(latestFollowByActor.keys())
+        if (actorIds.length > 0) {
+          const { data: activeFollows } = await supabase
+            .from('follows')
+            .select('follower_id')
+            .eq('following_id', userId)
+            .in('follower_id', actorIds)
+
+          const activeFollowerIds = new Set(activeFollows?.map(f => f.follower_id) || [])
+
+          // Only include follow notifications where the relationship still exists
+          const validFollowNotifs = Array.from(latestFollowByActor.values()).filter(
+            n => activeFollowerIds.has(n.actor_id)
+          )
+
+          notifications = [...otherNotifs, ...validFollowNotifs]
+            .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+        } else {
+          notifications = otherNotifs
+        }
+      }
+    }
 
     return NextResponse.json({ notifications })
   } catch (error) {
