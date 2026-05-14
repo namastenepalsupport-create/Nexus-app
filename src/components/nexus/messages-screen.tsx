@@ -4,7 +4,9 @@ import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore } from '@/stores/app-store'
-import { BackIcon, SearchIcon, SendIcon } from './nexus-icons'
+import { BackIcon, SearchIcon, SendIcon, MicIcon, PlayIcon, PauseIcon, CloseIcon } from './nexus-icons'
+import { useWebRTC } from '@/hooks/use-webrtc'
+import { CallOverlay } from './call-overlay'
 
 interface Conversation {
   conversation_id?: string
@@ -21,6 +23,9 @@ interface ChatMessage {
   seen: boolean
   created_at: string
   sender?: { id: string; username: string; profile_image: string | null }
+  message_type?: 'text' | 'voice' | 'image'
+  media_url?: string | null
+  duration?: number
 }
 
 function formatTime(date: string) {
@@ -34,9 +39,194 @@ function formatTime(date: string) {
   return d.toLocaleDateString()
 }
 
+function formatDuration(seconds: number) {
+  const mins = Math.floor(seconds / 60)
+  const secs = Math.floor(seconds % 60)
+  return `${mins}:${secs.toString().padStart(2, '0')}`
+}
+
+// ─── Voice Message Bubble ──────────────────────────────────────
+function VoiceMessageBubble({
+  mediaUrl,
+  duration,
+  isOwn,
+}: {
+  mediaUrl: string
+  duration: number
+  isOwn: boolean
+}) {
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [currentTime, setCurrentTime] = useState(0)
+  const [hasPlayed, setHasPlayed] = useState(false)
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+  const animFrameRef = useRef<number>(0)
+
+  // Generate pseudo-random waveform bars based on the duration
+  const barCount = 32
+  const waveformBars = useRef<number[]>([])
+  if (waveformBars.current.length === 0) {
+    for (let i = 0; i < barCount; i++) {
+      // Create a somewhat realistic waveform pattern
+      const base = 0.3 + Math.random() * 0.5
+      const envelope = Math.sin((i / barCount) * Math.PI) * 0.3 + 0.7
+      waveformBars.current.push(base * envelope)
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause()
+        audioRef.current = null
+      }
+      if (animFrameRef.current) {
+        cancelAnimationFrame(animFrameRef.current)
+      }
+    }
+  }, [])
+
+  const updateProgressRef = useRef<() => void>()
+
+  updateProgressRef.current = () => {
+    if (audioRef.current) {
+      setCurrentTime(audioRef.current.currentTime)
+      if (!audioRef.current.paused) {
+        animFrameRef.current = requestAnimationFrame(() => updateProgressRef.current?.())
+      }
+    }
+  }
+
+  const handlePlayPause = () => {
+    if (!audioRef.current) {
+      audioRef.current = new Audio(mediaUrl)
+      audioRef.current.onended = () => {
+        setIsPlaying(false)
+        setCurrentTime(0)
+      }
+      audioRef.current.onerror = () => {
+        setIsPlaying(false)
+      }
+    }
+
+    if (isPlaying) {
+      audioRef.current.pause()
+      setIsPlaying(false)
+      cancelAnimationFrame(animFrameRef.current)
+    } else {
+      audioRef.current.play().then(() => {
+        setIsPlaying(true)
+        setHasPlayed(true)
+        animFrameRef.current = requestAnimationFrame(() => updateProgressRef.current?.())
+      }).catch(() => {
+        setIsPlaying(false)
+      })
+    }
+  }
+
+  const progress = duration > 0 ? currentTime / duration : 0
+
+  return (
+    <div className="flex items-center gap-2.5 min-w-[180px]">
+      <button
+        onClick={handlePlayPause}
+        className={`flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
+          isOwn ? 'bg-white/20 hover:bg-white/30' : 'bg-black/10 hover:bg-black/20'
+        }`}
+      >
+        {isPlaying ? (
+          <PauseIcon className={`w-3.5 h-3.5 ${isOwn ? 'text-white' : 'text-black'}`} />
+        ) : (
+          <PlayIcon className={`w-3.5 h-3.5 ${isOwn ? 'text-white' : 'text-black'}`} />
+        )}
+      </button>
+      <div className="flex-1 flex items-center gap-0.5 h-7">
+        {waveformBars.current.map((height, i) => {
+          const barProgress = i / barCount
+          const isActive = barProgress <= progress
+          return (
+            <motion.div
+              key={i}
+              className={`w-[3px] rounded-full transition-colors ${
+                isActive
+                  ? isOwn ? 'bg-white' : 'bg-black'
+                  : isOwn ? 'bg-white/30' : 'bg-black/20'
+              }`}
+              style={{ height: `${height * 100}%` }}
+              animate={isPlaying ? {
+                height: [
+                  `${height * 100}%`,
+                  `${Math.max(0.15, height * (0.6 + Math.random() * 0.4)) * 100}%`,
+                  `${height * 100}%`,
+                ],
+              } : {}}
+              transition={isPlaying ? {
+                duration: 0.4 + Math.random() * 0.3,
+                repeat: Infinity,
+                repeatType: 'reverse',
+                ease: 'easeInOut',
+                delay: i * 0.02,
+              } : {}}
+            />
+          )
+        })}
+      </div>
+      <span className={`text-[11px] font-medium flex-shrink-0 tabular-nums ${
+        isOwn ? 'text-white/60' : 'text-neutral-400'
+      }`}>
+        {isPlaying ? formatDuration(currentTime) : formatDuration(duration)}
+      </span>
+    </div>
+  )
+}
+
+// ─── Recording Indicator ───────────────────────────────────────
+function RecordingIndicator({
+  elapsedTime,
+  onCancel,
+  onStop,
+}: {
+  elapsedTime: number
+  onCancel: () => void
+  onStop: () => void
+}) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 4 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: 4 }}
+      className="flex items-center gap-3 w-full"
+    >
+      <motion.button
+        whileTap={{ scale: 0.85 }}
+        onClick={onCancel}
+        className="p-2 rounded-full hover:bg-neutral-100 transition-colors"
+      >
+        <CloseIcon className="w-5 h-5 text-neutral-400" />
+      </motion.button>
+      <div className="flex items-center gap-2 flex-1">
+        <motion.div
+          animate={{ scale: [1, 1.3, 1], opacity: [1, 0.6, 1] }}
+          transition={{ duration: 1.2, repeat: Infinity, ease: 'easeInOut' }}
+          className="w-3 h-3 bg-red-500 rounded-full"
+        />
+        <span className="text-sm font-medium text-red-500">Recording</span>
+        <span className="text-sm tabular-nums text-neutral-500">{formatDuration(elapsedTime)}</span>
+      </div>
+      <motion.button
+        whileTap={{ scale: 0.85 }}
+        onClick={onStop}
+        className="p-2.5 bg-black rounded-full transition-opacity hover:opacity-90"
+      >
+        <div className="w-4 h-4 bg-white rounded-sm" />
+      </motion.button>
+    </motion.div>
+  )
+}
+
+// ─── Main Messages Screen ─────────────────────────────────────
 export function MessagesScreen() {
   const { user } = useAuthStore()
-  const { navigateTo } = useAppStore()
+  const { navigateTo, selectedUserId } = useAppStore()
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [selectedChat, setSelectedChat] = useState<string | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -45,8 +235,57 @@ export function MessagesScreen() {
   const [sendingMessage, setSendingMessage] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResults, setSearchResults] = useState<{ id: string; username: string; profile_image: string | null }[]>([])
+  const [profileChatUser, setProfileChatUser] = useState<{ id: string; username: string; profile_image: string | null } | null>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+
+  // WebRTC calling
+  const {
+    callState,
+    callType,
+    callerName: callCallerName,
+    localStream,
+    remoteStream,
+    startCall,
+    answerCall,
+    endCall,
+    rejectCall,
+  } = useWebRTC(user?.id || '')
+
+  // Voice recording state
+  const [isRecording, setIsRecording] = useState(false)
+  const [recordingElapsedTime, setRecordingElapsedTime] = useState(0)
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const recordingStartTimeRef = useRef<number>(0)
+
+  // Auto-open chat when navigating from profile with selectedUserId
+  useEffect(() => {
+    if (selectedUserId && user && selectedUserId !== user.id) {
+      setSelectedChat(selectedUserId)
+      const fetchChatUser = async () => {
+        try {
+          const res = await fetch(`/api/users?userId=${selectedUserId}`)
+          const data = await res.json()
+          if (res.ok && data.profile) {
+            const u = data.profile
+            setProfileChatUser({ id: u.id, username: u.username, profile_image: u.profile_image })
+            setConversations(prev => {
+              if (prev.some(c => c.user.id === u.id)) return prev
+              return [{
+                user: { id: u.id, username: u.username, profile_image: u.profile_image },
+                lastMessage: null,
+                unreadCount: 0,
+              }, ...prev]
+            })
+          }
+        } catch (err) {
+          console.error('Fetch chat user error:', err)
+        }
+      }
+      fetchChatUser()
+    }
+  }, [selectedUserId, user])
 
   // Fetch conversations on mount
   useEffect(() => {
@@ -78,6 +317,16 @@ export function MessagesScreen() {
       setTimeout(() => inputRef.current?.focus(), 100)
     }
   }, [selectedChat])
+
+  // Cleanup recording on unmount
+  useEffect(() => {
+    return () => {
+      if (recordingTimerRef.current) clearInterval(recordingTimerRef.current)
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop()
+      }
+    }
+  }, [])
 
   const fetchConversations = useCallback(async () => {
     if (!user) return
@@ -117,6 +366,7 @@ export function MessagesScreen() {
       message: msgText,
       seen: false,
       created_at: new Date().toISOString(),
+      message_type: 'text',
     }
     setMessages(prev => [...prev, tempMsg])
 
@@ -128,15 +378,145 @@ export function MessagesScreen() {
       })
       const data = await res.json()
       if (res.ok) {
-        // Replace temp message with real one
         setMessages(prev => prev.map(m => m.id === tempMsg.id ? { ...data.message } : m))
-        // Refresh conversations list
         fetchConversations()
       } else {
         console.error('Send message failed:', data.error)
       }
     } catch (err) {
       console.error('Send message error:', err)
+    }
+    setSendingMessage(false)
+  }
+
+  const handleStartRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const mediaRecorder = new MediaRecorder(stream)
+      const chunks: BlobPart[] = []
+
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data)
+      }
+
+      mediaRecorder.onstop = async () => {
+        // Stop all tracks to release microphone
+        stream.getTracks().forEach(track => track.stop())
+
+        const blob = new Blob(chunks, { type: 'audio/webm' })
+        const duration = recordingElapsedTime
+
+        if (duration < 1) {
+          // Too short, discard
+          return
+        }
+
+        // Upload and send
+        await handleSendVoiceMessage(blob, duration)
+      }
+
+      mediaRecorderRef.current = mediaRecorder
+      mediaRecorder.start(100) // Collect data every 100ms
+      setIsRecording(true)
+      setRecordingElapsedTime(0)
+      recordingStartTimeRef.current = Date.now()
+
+      // Start timer
+      recordingTimerRef.current = setInterval(() => {
+        const elapsed = Math.floor((Date.now() - recordingStartTimeRef.current) / 1000)
+        setRecordingElapsedTime(elapsed)
+      }, 1000)
+    } catch (err) {
+      console.error('Microphone access error:', err)
+    }
+  }
+
+  const handleCancelRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      // Stop without sending (onstop handler will check duration < 1)
+      recordingStartTimeRef.current = Date.now() // Reset so duration is 0
+      mediaRecorderRef.current.stop()
+    }
+    setIsRecording(false)
+    setRecordingElapsedTime(0)
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current)
+      recordingTimerRef.current = null
+    }
+  }
+
+  const handleStopRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop()
+    }
+    setIsRecording(false)
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current)
+      recordingTimerRef.current = null
+    }
+  }
+
+  const handleSendVoiceMessage = async (blob: Blob, duration: number) => {
+    if (!user || !selectedChat || sendingMessage) return
+    setSendingMessage(true)
+
+    try {
+      // Upload audio blob
+      const formData = new FormData()
+      formData.append('file', blob, `voice-${Date.now()}.webm`)
+      formData.append('userId', user.id)
+      formData.append('bucket', 'audio')
+
+      const uploadRes = await fetch('/api/upload', {
+        method: 'POST',
+        body: formData,
+      })
+      const uploadData = await uploadRes.json()
+
+      if (!uploadRes.ok || !uploadData.url) {
+        console.error('Upload voice failed:', uploadData.error)
+        setSendingMessage(false)
+        return
+      }
+
+      const mediaUrl = uploadData.url
+
+      // Optimistic update
+      const tempMsg: ChatMessage = {
+        id: `temp-voice-${Date.now()}`,
+        sender_id: user.id,
+        receiver_id: selectedChat,
+        message: '🎤 Voice message',
+        seen: false,
+        created_at: new Date().toISOString(),
+        message_type: 'voice',
+        media_url: mediaUrl,
+        duration: duration,
+      }
+      setMessages(prev => [...prev, tempMsg])
+
+      // Send message via API
+      const res = await fetch('/api/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sender_id: user.id,
+          receiver_id: selectedChat,
+          message: 'Voice message',
+          message_type: 'voice',
+          media_url: mediaUrl,
+          duration: duration,
+        }),
+      })
+      const data = await res.json()
+      if (res.ok) {
+        setMessages(prev => prev.map(m => m.id === tempMsg.id ? { ...data.message } : m))
+        fetchConversations()
+      } else {
+        console.error('Send voice message failed:', data.error)
+      }
+    } catch (err) {
+      console.error('Send voice message error:', err)
     }
     setSendingMessage(false)
   }
@@ -157,7 +537,6 @@ export function MessagesScreen() {
     setSelectedChat(userId)
     setSearchQuery('')
     setSearchResults([])
-    // Add to conversations if not already there
     setConversations(prev => {
       if (prev.some(c => c.user.id === userId)) return prev
       const found = searchResults.find(u => u.id === userId)
@@ -174,26 +553,27 @@ export function MessagesScreen() {
 
   // ─── Chat View ────────────────────────────────────────────────
   if (selectedChat) {
-    const chatUser = conversations.find(c => c.user.id === selectedChat)?.user
+    const chatUser = conversations.find(c => c.user.id === selectedChat)?.user || (selectedChat === profileChatUser?.id ? profileChatUser : undefined)
     const chatUserName = chatUser?.username || searchResults.find(u => u.id === selectedChat)?.username || 'Chat'
 
     return (
-      <div className="min-h-[calc(100vh-8rem)] flex flex-col">
+    <>
+    <div className="min-h-[calc(100vh-8rem)] flex flex-col">
         {/* Chat Header */}
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-neutral-100 bg-white">
+        <div className="flex items-center gap-3 px-4 py-3 border-b border-border bg-background/80">
           <motion.button
             whileTap={{ scale: 0.9 }}
             onClick={() => setSelectedChat(null)}
-            className="p-1.5 hover:bg-neutral-100 rounded-full transition-colors"
+            className="p-1.5 hover:bg-accent rounded-full transition-colors"
           >
             <BackIcon className="w-5 h-5" />
           </motion.button>
-          <div className="w-9 h-9 rounded-full bg-neutral-100 overflow-hidden flex-shrink-0">
+          <div className="w-9 h-9 rounded-full bg-muted overflow-hidden flex-shrink-0">
             {chatUser?.profile_image ? (
               <img src={chatUser.profile_image} alt="" className="w-full h-full object-cover" />
             ) : (
               <div className="w-full h-full flex items-center justify-center">
-                <span className="text-sm font-medium text-neutral-500">{chatUserName[0]?.toUpperCase()}</span>
+                <span className="text-sm font-medium text-muted-foreground">{chatUserName[0]?.toUpperCase()}</span>
               </div>
             )}
           </div>
@@ -203,6 +583,32 @@ export function MessagesScreen() {
               <div className="w-1.5 h-1.5 bg-green-500 rounded-full" />
               <p className="text-[10px] text-green-600">Online</p>
             </div>
+          </div>
+          {/* Call Buttons */}
+          <div className="flex items-center gap-1">
+            {/* Audio Call */}
+            <motion.button
+              whileTap={{ scale: 0.85 }}
+              onClick={() => startCall(selectedChat, 'audio', user?.username || 'User')}
+              className="p-2 hover:bg-accent rounded-full transition-colors"
+              title="Audio call"
+            >
+              <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5 text-foreground">
+                <path d="M22 16.92V19.92C22 20.48 21.56 20.93 21 20.97C20.17 21.03 19.35 20.99 18.55 20.84C16.87 20.51 15.29 19.83 13.9 18.85C12.62 17.96 11.51 16.87 10.62 15.59C9.64 14.2 8.96 12.62 8.63 10.94C8.48 10.14 8.44 9.32 8.5 8.49C8.54 7.93 8.99 7.5 9.55 7.5H12.55C13.02 7.5 13.42 7.84 13.49 8.3C13.55 8.74 13.66 9.17 13.81 9.58C13.93 9.9 13.85 10.26 13.6 10.5L12.31 11.79C13.13 13.3 14.39 14.56 15.9 15.38L17.19 14.09C17.43 13.85 17.79 13.77 18.11 13.89C18.52 14.04 18.95 14.15 19.39 14.21C19.86 14.28 20.2 14.68 20.2 15.15V16.92H22Z" fill="currentColor" />
+              </svg>
+            </motion.button>
+            {/* Video Call */}
+            <motion.button
+              whileTap={{ scale: 0.85 }}
+              onClick={() => startCall(selectedChat, 'video', user?.username || 'User')}
+              className="p-2 hover:bg-accent rounded-full transition-colors"
+              title="Video call"
+            >
+              <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5 text-foreground">
+                <path d="M23 7L16 12L23 17V7Z" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
+                <rect x="1" y="5" width="15" height="14" rx="2" stroke="currentColor" strokeWidth={1.5} />
+              </svg>
+            </motion.button>
           </div>
         </div>
 
@@ -214,14 +620,15 @@ export function MessagesScreen() {
               animate={{ opacity: 1 }}
               className="flex flex-col items-center justify-center py-12 text-center"
             >
-              <div className="w-16 h-16 rounded-full bg-neutral-100 flex items-center justify-center mb-3">
-                <SendIcon className="w-6 h-6 text-neutral-300" />
+              <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center mb-3">
+                <SendIcon className="w-6 h-6 text-muted-foreground/40" />
               </div>
-              <p className="text-sm text-neutral-400">Send a message to start the conversation</p>
+              <p className="text-sm text-muted-foreground">Send a message to start the conversation</p>
             </motion.div>
           )}
           {messages.map((msg) => {
             const isOwn = msg.sender_id === user?.id
+            const isVoice = msg.message_type === 'voice' && msg.media_url
             return (
               <motion.div
                 key={msg.id}
@@ -231,15 +638,25 @@ export function MessagesScreen() {
                 className={`flex ${isOwn ? 'justify-end' : 'justify-start'}`}
               >
                 <div
-                  className={`max-w-[75%] px-4 py-2.5 ${
+                  className={`${
+                    isVoice ? 'min-w-[200px]' : 'max-w-[75%]'
+                  } px-4 py-2.5 ${
                     isOwn
-                      ? 'bg-black text-white rounded-2xl rounded-br-sm'
-                      : 'bg-neutral-100 text-neutral-800 rounded-2xl rounded-bl-sm'
+                      ? 'bg-foreground text-background rounded-2xl rounded-br-sm'
+                      : 'bg-secondary text-secondary-foreground rounded-2xl rounded-bl-sm'
                   }`}
                 >
-                  <p className="text-sm break-words leading-relaxed">{msg.message}</p>
+                  {isVoice ? (
+                    <VoiceMessageBubble
+                      mediaUrl={msg.media_url!}
+                      duration={msg.duration || 0}
+                      isOwn={isOwn}
+                    />
+                  ) : (
+                    <p className="text-sm break-words leading-relaxed">{msg.message}</p>
+                  )}
                   <div className={`flex items-center gap-1.5 mt-1 ${isOwn ? 'justify-end' : ''}`}>
-                    <span className={`text-[10px] ${isOwn ? 'text-white/50' : 'text-neutral-400'}`}>
+                    <span className={`text-[10px] ${isOwn ? 'text-background/50' : 'text-muted-foreground'}`}>
                       {formatTime(msg.created_at)}
                     </span>
                   </div>
@@ -251,27 +668,65 @@ export function MessagesScreen() {
         </div>
 
         {/* Message Input */}
-        <div className="px-4 py-3 border-t border-neutral-100 bg-white">
-          <div className="flex items-center gap-2">
-            <input
-              ref={inputRef}
-              value={newMessage}
-              onChange={e => setNewMessage(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
-              placeholder="Type a message..."
-              className="flex-1 px-4 py-2.5 bg-neutral-100 rounded-full text-sm outline-none focus:ring-2 focus:ring-black/10 transition-shadow placeholder:text-neutral-400"
-            />
-            <motion.button
-              whileTap={{ scale: 0.85 }}
-              onClick={handleSendMessage}
-              disabled={!newMessage.trim() || sendingMessage}
-              className="p-2.5 bg-black rounded-full disabled:opacity-30 transition-opacity"
-            >
-              <SendIcon className="w-4 h-4 text-white" />
-            </motion.button>
-          </div>
+        <div className="px-4 py-3 border-t border-border bg-background">
+          <AnimatePresence mode="wait">
+            {isRecording ? (
+              <RecordingIndicator
+                elapsedTime={recordingElapsedTime}
+                onCancel={handleCancelRecording}
+                onStop={handleStopRecording}
+              />
+            ) : (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  ref={inputRef}
+                  value={newMessage}
+                  onChange={e => setNewMessage(e.target.value)}
+                  onKeyDown={e => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
+                  placeholder="Type a message..."
+                  className="flex-1 px-4 py-2.5 bg-secondary rounded-full text-sm outline-none focus:ring-2 focus:ring-ring transition-shadow placeholder:text-muted-foreground"
+                />
+                {newMessage.trim() ? (
+                  <motion.button
+                    whileTap={{ scale: 0.85 }}
+                    onClick={handleSendMessage}
+                    disabled={sendingMessage}
+                    className="p-2.5 bg-foreground rounded-full disabled:opacity-30 transition-opacity"
+                  >
+                    <SendIcon className="w-4 h-4 text-background" />
+                  </motion.button>
+                ) : (
+                  <motion.button
+                    whileTap={{ scale: 0.85 }}
+                    onClick={handleStartRecording}
+                    className="p-2.5 bg-foreground rounded-full transition-opacity hover:opacity-90"
+                  >
+                    <MicIcon className="w-4 h-4 text-background" />
+                  </motion.button>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
+
+      {/* Call Overlay */}
+      <CallOverlay
+        callState={callState}
+        callType={callType}
+        callerName={callCallerName || chatUserName}
+        localStream={localStream}
+        remoteStream={remoteStream}
+        onAnswer={answerCall}
+        onReject={rejectCall}
+        onEnd={endCall}
+      />
+    </>
     )
   }
 
@@ -283,12 +738,12 @@ export function MessagesScreen() {
 
         {/* Search User */}
         <div className="relative mb-4">
-          <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400" />
+          <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <input
             value={searchQuery}
             onChange={e => handleSearchUser(e.target.value)}
             placeholder="Search for people..."
-            className="w-full pl-10 pr-4 py-2.5 bg-neutral-100 rounded-xl text-sm outline-none focus:ring-2 focus:ring-black/10 transition-shadow placeholder:text-neutral-400"
+            className="w-full pl-10 pr-4 py-2.5 bg-secondary rounded-xl text-sm outline-none focus:ring-2 focus:ring-ring transition-shadow placeholder:text-muted-foreground"
           />
         </div>
 
@@ -305,14 +760,14 @@ export function MessagesScreen() {
                 <button
                   key={u.id}
                   onClick={() => handleSelectChat(u.id)}
-                  className="w-full flex items-center gap-3 p-2.5 rounded-xl hover:bg-neutral-50 transition-colors"
+                  className="w-full flex items-center gap-3 p-2.5 rounded-xl hover:bg-accent transition-colors"
                 >
-                  <div className="w-10 h-10 rounded-full bg-neutral-100 overflow-hidden flex-shrink-0">
+                  <div className="w-10 h-10 rounded-full bg-muted overflow-hidden flex-shrink-0">
                     {u.profile_image ? (
                       <img src={u.profile_image} alt="" className="w-full h-full object-cover" />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center">
-                        <span className="text-sm font-medium text-neutral-500">{u.username?.[0]?.toUpperCase()}</span>
+                        <span className="text-sm font-medium text-muted-foreground">{u.username?.[0]?.toUpperCase()}</span>
                       </div>
                     )}
                   </div>
@@ -329,7 +784,7 @@ export function MessagesScreen() {
       {/* Conversations */}
       {loading ? (
         <div className="flex justify-center py-12">
-          <div className="w-6 h-6 border-2 border-neutral-200 border-t-black rounded-full animate-spin" />
+          <div className="w-6 h-6 border-2 border-muted border-t-foreground rounded-full animate-spin" />
         </div>
       ) : conversations.length === 0 ? (
         <motion.div
@@ -337,30 +792,30 @@ export function MessagesScreen() {
           animate={{ opacity: 1 }}
           className="flex flex-col items-center justify-center py-16 text-center px-6"
         >
-          <div className="w-20 h-20 rounded-full bg-neutral-100 flex items-center justify-center mb-4">
-            <svg className="w-10 h-10 text-neutral-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.2}>
+          <div className="w-20 h-20 rounded-full bg-muted flex items-center justify-center mb-4">
+            <svg className="w-10 h-10 text-muted-foreground/40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.2}>
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
           </div>
           <h3 className="font-semibold text-lg mb-1">No messages yet</h3>
-          <p className="text-sm text-neutral-400 max-w-[240px]">Search for people above to start a conversation</p>
+          <p className="text-sm text-muted-foreground max-w-[240px]">Search for people above to start a conversation</p>
         </motion.div>
       ) : (
-        <div className="divide-y divide-neutral-50">
+        <div className="divide-y divide-border/50">
           {conversations.map((conv) => (
             <motion.button
               key={conv.conversation_id || conv.user.id}
               onClick={() => handleSelectChat(conv.user.id)}
               whileTap={{ scale: 0.98 }}
-              className="w-full flex items-center gap-3 px-4 py-3.5 hover:bg-neutral-50 transition-colors"
+              className="w-full flex items-center gap-3 px-4 py-3.5 hover:bg-accent transition-colors"
             >
               <div className="relative flex-shrink-0">
-                <div className="w-12 h-12 rounded-full bg-neutral-100 overflow-hidden">
+                <div className="w-12 h-12 rounded-full bg-muted overflow-hidden">
                   {conv.user.profile_image ? (
                     <img src={conv.user.profile_image} alt="" className="w-full h-full object-cover" />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center">
-                      <span className="text-sm font-medium text-neutral-500">{conv.user.username?.[0]?.toUpperCase()}</span>
+                      <span className="text-sm font-medium text-muted-foreground">{conv.user.username?.[0]?.toUpperCase()}</span>
                     </div>
                   )}
                 </div>
@@ -368,7 +823,7 @@ export function MessagesScreen() {
                   <motion.div
                     initial={{ scale: 0 }}
                     animate={{ scale: 1 }}
-                    className="absolute -top-1 -right-1 min-w-[20px] h-5 bg-black text-white rounded-full flex items-center justify-center px-1"
+                    className="absolute -top-1 -right-1 min-w-[20px] h-5 bg-foreground text-background rounded-full flex items-center justify-center px-1"
                   >
                     <span className="text-[10px] font-bold">{conv.unreadCount}</span>
                   </motion.div>
@@ -378,11 +833,11 @@ export function MessagesScreen() {
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-semibold truncate">{conv.user.username}</span>
                   {conv.lastMessage && (
-                    <span className="text-[10px] text-neutral-400 flex-shrink-0">{formatTime(conv.lastMessage.created_at)}</span>
+                    <span className="text-[10px] text-muted-foreground flex-shrink-0">{formatTime(conv.lastMessage.created_at)}</span>
                   )}
                 </div>
                 {conv.lastMessage && (
-                  <p className={`text-xs truncate mt-0.5 ${conv.unreadCount > 0 ? 'font-medium text-neutral-800' : 'text-neutral-400'}`}>
+                  <p className={`text-xs truncate mt-0.5 ${conv.unreadCount > 0 ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>
                     {conv.lastMessage.sender_id === user?.id && 'You: '}{conv.lastMessage.message}
                   </p>
                 )}

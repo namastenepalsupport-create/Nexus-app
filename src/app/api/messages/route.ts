@@ -90,6 +90,9 @@ export async function GET(req: NextRequest) {
         seen: true, // simplified
         created_at: m.created_at,
         sender: senderMap.get(m.sender_id) || null,
+        message_type: m.message_type || 'text',
+        media_url: m.media_url || null,
+        duration: m.duration || null,
       })) || []
 
       return NextResponse.json({ messages: enrichedMessages, conversationId: convoId })
@@ -186,11 +189,13 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const supabase = createClient(supabaseUrl, serviceKey)
-    const { sender_id, receiver_id, message } = await req.json()
+    const { sender_id, receiver_id, message, message_type, media_url, duration } = await req.json()
 
     if (!sender_id || !receiver_id || !message) {
       return NextResponse.json({ error: 'All fields are required' }, { status: 400 })
     }
+
+    const msgType = message_type || 'text'
 
     // Find or create conversation
     const { data: userConvos } = await supabase
@@ -230,15 +235,20 @@ export async function POST(req: NextRequest) {
       ])
     }
 
+    // Build insert data
+    const insertData: Record<string, unknown> = {
+      conversation_id: convoId,
+      sender_id,
+      message_type: msgType,
+      content: message,
+    }
+    if (media_url) insertData.media_url = media_url
+    if (duration != null) insertData.duration = duration
+
     // Insert message
     const { data: msg, error } = await supabase
       .from('messages')
-      .insert({
-        conversation_id: convoId,
-        sender_id,
-        message_type: 'text',
-        content: message,
-      })
+      .insert(insertData)
       .select('*')
       .single()
 
@@ -268,6 +278,9 @@ export async function POST(req: NextRequest) {
       seen: false,
       created_at: msg.created_at,
       sender: senderProfile || null,
+      message_type: msg.message_type || 'text',
+      media_url: msg.media_url || null,
+      duration: msg.duration || null,
     }
 
     // Create notification

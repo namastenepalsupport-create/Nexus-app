@@ -1,10 +1,17 @@
 'use client'
 
-import React, { useState, useRef, useCallback } from 'react'
+import React, { useState, useRef, useCallback, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore } from '@/stores/app-store'
 import { BackIcon } from './nexus-icons'
+
+interface MusicTrack {
+  id: string
+  title: string
+  channel: string
+  thumbnail: string
+}
 
 type UploadMode = 'post' | 'story'
 type PostType = 'image' | 'video' | 'text'
@@ -87,10 +94,44 @@ export function UploadScreen() {
   const [error, setError] = useState('')
   const [videoDuration, setVideoDuration] = useState<number | null>(null)
   const [videoPlaying, setVideoPlaying] = useState(false)
+  const [selectedMusic, setSelectedMusic] = useState<MusicTrack | null>(null)
+  const [showMusicPicker, setShowMusicPicker] = useState(false)
+  const [musicSearch, setMusicSearch] = useState('')
+  const [musicResults, setMusicResults] = useState<MusicTrack[]>([])
+  const [searching, setSearching] = useState(false)
+  const [trendingMusic, setTrendingMusic] = useState<MusicTrack[]>([])
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  /* ---- load trending music on mount ---- */
+  useEffect(() => {
+    fetchTrendingMusic()
+  }, [])
+
+  const fetchTrendingMusic = async () => {
+    try {
+      const res = await fetch('/api/music?q=nepali+song+trending')
+      const data = await res.json()
+      if (res.ok) setTrendingMusic(data.songs || [])
+    } catch {}
+  }
+
+  const searchMusic = async (query: string) => {
+    if (!query.trim()) {
+      setMusicResults([])
+      return
+    }
+    setSearching(true)
+    try {
+      const res = await fetch(`/api/music?q=${encodeURIComponent(query)}`)
+      const data = await res.json()
+      if (res.ok) setMusicResults(data.songs || [])
+    } catch {} finally {
+      setSearching(false)
+    }
+  }
 
   /* ---- dismiss error after 5s ---- */
   const showError = useCallback((msg: string) => {
@@ -210,6 +251,17 @@ export function UploadScreen() {
       if (mode === 'story') {
         body.media_type = postType === 'video' ? 'video' : 'image'
         if (videoDuration) body.duration = Math.ceil(videoDuration)
+        body.music_title = selectedMusic?.title || null
+        body.music_artist = selectedMusic?.channel || null
+        body.music_url = selectedMusic ? `https://www.youtube.com/watch?v=${selectedMusic.id}` : null
+        body.music_thumbnail = selectedMusic?.thumbnail || null
+      } else {
+        // Post mode - include music fields
+        if (selectedMusic) {
+          body.music_video_id = selectedMusic.id
+          body.music_title = selectedMusic.title
+          body.music_artist = selectedMusic.channel
+        }
       }
 
       const createRes = await fetch(endpoint, {
@@ -230,6 +282,7 @@ export function UploadScreen() {
         clearMedia()
         setCaption('')
         setUploadProgress(0)
+        setSelectedMusic(null)
         setSuccess(false)
         navigateTo('home')
       }, 1500)
@@ -238,7 +291,7 @@ export function UploadScreen() {
     } finally {
       setUploading(false)
     }
-  }, [user, file, postType, caption, mode, videoDuration, showError, clearMedia, navigateTo])
+  }, [user, file, postType, caption, mode, videoDuration, selectedMusic, showError, clearMedia, navigateTo])
 
   /* ---- derived ---- */
   const canSubmit =
@@ -520,6 +573,110 @@ export function UploadScreen() {
                     ))}
                   </div>
                 </div>
+
+                {/* Music Picker */}
+                <div>
+                  <button
+                    onClick={() => setShowMusicPicker(!showMusicPicker)}
+                    className="w-full flex items-center gap-3 p-3 rounded-xl border border-neutral-200 hover:bg-neutral-50 transition-colors"
+                  >
+                    <div className="w-10 h-10 rounded-lg bg-neutral-100 flex items-center justify-center">
+                      <svg className="w-5 h-5 text-neutral-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3" />
+                      </svg>
+                    </div>
+                    <div className="flex-1 text-left">
+                      {selectedMusic ? (
+                        <>
+                          <p className="text-sm font-medium truncate">{selectedMusic.title}</p>
+                          <p className="text-xs text-neutral-400 truncate">{selectedMusic.channel}</p>
+                        </>
+                      ) : (
+                        <>
+                          <p className="text-sm font-medium">Add music</p>
+                          <p className="text-xs text-neutral-400">Trending Nepali songs</p>
+                        </>
+                      )}
+                    </div>
+                    {selectedMusic && (
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => { e.stopPropagation(); setSelectedMusic(null) }}
+                        onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); setSelectedMusic(null) } }}
+                        className="p-1 hover:bg-neutral-100 rounded-full cursor-pointer"
+                      >
+                        <svg className="w-4 h-4 text-neutral-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                          <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                        </svg>
+                      </div>
+                    )}
+                    <svg className={`w-4 h-4 text-neutral-400 transition-transform ${showMusicPicker ? 'rotate-180' : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                      <polyline points="6 9 12 15 18 9"/>
+                    </svg>
+                  </button>
+
+                  {/* Music Picker Dropdown */}
+                  <AnimatePresence>
+                    {showMusicPicker && (
+                      <motion.div
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={{ opacity: 0, height: 0 }}
+                        className="overflow-hidden"
+                      >
+                        <div className="mt-2 border border-neutral-200 rounded-xl overflow-hidden">
+                          <div className="p-3 border-b border-neutral-100">
+                            <div className="relative">
+                              <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3" />
+                              </svg>
+                              <input
+                                type="text"
+                                value={musicSearch}
+                                onChange={(e) => { setMusicSearch(e.target.value); searchMusic(e.target.value) }}
+                                placeholder="Search Nepali songs..."
+                                className="w-full pl-9 pr-4 py-2 rounded-lg bg-neutral-50 text-sm outline-none focus:ring-1 focus:ring-black placeholder:text-neutral-400"
+                              />
+                            </div>
+                          </div>
+                          <div className="max-h-60 overflow-y-auto">
+                            {searching ? (
+                              <div className="flex items-center justify-center py-6">
+                                <div className="w-5 h-5 border-2 border-neutral-200 border-t-black rounded-full animate-spin" />
+                              </div>
+                            ) : (musicSearch ? musicResults : trendingMusic).length === 0 ? (
+                              <div className="py-6 text-center">
+                                <p className="text-xs text-neutral-400">{musicSearch ? 'No songs found' : 'Loading trending music...'}</p>
+                              </div>
+                            ) : (
+                              (musicSearch ? musicResults : trendingMusic).map(song => (
+                                <button
+                                  key={song.id}
+                                  onClick={() => { setSelectedMusic(song); setShowMusicPicker(false) }}
+                                  className={`w-full flex items-center gap-3 p-3 hover:bg-neutral-50 transition-colors text-left ${
+                                    selectedMusic?.id === song.id ? 'bg-neutral-50' : ''
+                                  }`}
+                                >
+                                  <img src={song.thumbnail} alt="" className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
+                                  <div className="flex-1 min-w-0">
+                                    <p className="text-sm font-medium truncate">{song.title}</p>
+                                    <p className="text-xs text-neutral-400 truncate">{song.channel}</p>
+                                  </div>
+                                  {selectedMusic?.id === song.id && (
+                                    <svg className="w-4 h-4 text-black flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                                      <polyline points="20 6 9 17 4 12"/>
+                                    </svg>
+                                  )}
+                                </button>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
               </>
             ) : (
               /* ---- Story Mode ---- */
@@ -541,6 +698,110 @@ export function UploadScreen() {
                   <span className="text-[11px] text-neutral-400">
                     {caption.length}/{STORY_CAPTION_LIMIT}
                   </span>
+                </div>
+
+                {/* Story Music Picker */}
+                <div className="mt-3">
+                  <button
+                    onClick={() => setShowMusicPicker(!showMusicPicker)}
+                    className="w-full flex items-center gap-3 p-3 rounded-xl border border-neutral-200 hover:bg-neutral-50 transition-colors"
+                  >
+                    <div className="w-10 h-10 rounded-lg bg-neutral-100 flex items-center justify-center">
+                      <svg className="w-5 h-5 text-neutral-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3" />
+                      </svg>
+                    </div>
+                    <div className="flex-1 text-left">
+                      {selectedMusic ? (
+                        <>
+                          <p className="text-sm font-medium truncate">{selectedMusic.title}</p>
+                          <p className="text-xs text-neutral-400 truncate">{selectedMusic.channel}</p>
+                        </>
+                      ) : (
+                        <>
+                          <p className="text-sm font-medium">Add music</p>
+                          <p className="text-xs text-neutral-400">Trending Nepali songs</p>
+                        </>
+                      )}
+                    </div>
+                    {selectedMusic && (
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => { e.stopPropagation(); setSelectedMusic(null) }}
+                        onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); setSelectedMusic(null) } }}
+                        className="p-1 hover:bg-neutral-100 rounded-full cursor-pointer"
+                      >
+                        <svg className="w-4 h-4 text-neutral-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                          <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                        </svg>
+                      </div>
+                    )}
+                    <svg className={`w-4 h-4 text-neutral-400 transition-transform ${showMusicPicker ? 'rotate-180' : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                      <polyline points="6 9 12 15 18 9"/>
+                    </svg>
+                  </button>
+
+                  {/* Music Picker Dropdown */}
+                  <AnimatePresence>
+                    {showMusicPicker && (
+                      <motion.div
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={{ opacity: 0, height: 0 }}
+                        className="overflow-hidden"
+                      >
+                        <div className="mt-2 border border-neutral-200 rounded-xl overflow-hidden">
+                          <div className="p-3 border-b border-neutral-100">
+                            <div className="relative">
+                              <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3" />
+                              </svg>
+                              <input
+                                type="text"
+                                value={musicSearch}
+                                onChange={(e) => { setMusicSearch(e.target.value); searchMusic(e.target.value) }}
+                                placeholder="Search Nepali songs..."
+                                className="w-full pl-9 pr-4 py-2 rounded-lg bg-neutral-50 text-sm outline-none focus:ring-1 focus:ring-black placeholder:text-neutral-400"
+                              />
+                            </div>
+                          </div>
+                          <div className="max-h-60 overflow-y-auto">
+                            {searching ? (
+                              <div className="flex items-center justify-center py-6">
+                                <div className="w-5 h-5 border-2 border-neutral-200 border-t-black rounded-full animate-spin" />
+                              </div>
+                            ) : (musicSearch ? musicResults : trendingMusic).length === 0 ? (
+                              <div className="py-6 text-center">
+                                <p className="text-xs text-neutral-400">{musicSearch ? 'No songs found' : 'Loading trending music...'}</p>
+                              </div>
+                            ) : (
+                              (musicSearch ? musicResults : trendingMusic).map(song => (
+                                <button
+                                  key={song.id}
+                                  onClick={() => { setSelectedMusic(song); setShowMusicPicker(false) }}
+                                  className={`w-full flex items-center gap-3 p-3 hover:bg-neutral-50 transition-colors text-left ${
+                                    selectedMusic?.id === song.id ? 'bg-neutral-50' : ''
+                                  }`}
+                                >
+                                  <img src={song.thumbnail} alt="" className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
+                                  <div className="flex-1 min-w-0">
+                                    <p className="text-sm font-medium truncate">{song.title}</p>
+                                    <p className="text-xs text-neutral-400 truncate">{song.channel}</p>
+                                  </div>
+                                  {selectedMusic?.id === song.id && (
+                                    <svg className="w-4 h-4 text-black flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                                      <polyline points="20 6 9 17 4 12"/>
+                                    </svg>
+                                  )}
+                                </button>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
               </div>
             )}

@@ -58,22 +58,28 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const supabase = createClient(supabaseUrl, serviceKey)
-    const { user_id, media_url, caption, type, music_video_id, location } = await req.json()
+    const { user_id, media_url, caption, type, music_video_id, music_title, music_artist, location } = await req.json()
 
     if (!user_id) {
       return NextResponse.json({ error: 'User ID is required' }, { status: 400 })
     }
 
+    const insertData: Record<string, any> = {
+      user_id,
+      media_url,
+      caption,
+      media_type: type || 'text', // database column is media_type
+      location: location || null,
+    }
+
+    // Only add music fields if they exist (columns may not exist yet in DB)
+    if (music_video_id) insertData.music_video_id = music_video_id
+    if (music_title) insertData.music_title = music_title
+    if (music_artist) insertData.music_artist = music_artist
+
     const { data: post, error } = await supabase
       .from('posts')
-      .insert({
-        user_id,
-        media_url,
-        caption,
-        media_type: type || 'text', // database column is media_type
-        music_video_id: music_video_id || null,
-        location: location || null,
-      })
+      .insert(insertData)
       .select(`
         *,
         user:profiles(id, username, profile_image)

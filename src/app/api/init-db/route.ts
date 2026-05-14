@@ -118,6 +118,25 @@ CREATE TABLE IF NOT EXISTS public.posts (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- Add music columns to posts if they don't exist
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='posts' AND column_name='music_video_id') THEN
+    ALTER TABLE public.posts ADD COLUMN music_video_id TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='posts' AND column_name='music_title') THEN
+    ALTER TABLE public.posts ADD COLUMN music_title TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='posts' AND column_name='music_artist') THEN
+    ALTER TABLE public.posts ADD COLUMN music_artist TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='posts' AND column_name='location') THEN
+    ALTER TABLE public.posts ADD COLUMN location TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='posts' AND column_name='media_type') THEN
+    ALTER TABLE public.posts ADD COLUMN media_type TEXT DEFAULT 'image';
+  END IF;
+END $$;
+
 -- Comments table
 CREATE TABLE IF NOT EXISTS public.comments (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
@@ -153,6 +172,19 @@ CREATE TABLE IF NOT EXISTS public.messages (
   seen BOOLEAN DEFAULT FALSE,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Add voice message columns to messages if they don't exist
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='messages' AND column_name='message_type') THEN
+    ALTER TABLE public.messages ADD COLUMN message_type TEXT DEFAULT 'text';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='messages' AND column_name='media_url') THEN
+    ALTER TABLE public.messages ADD COLUMN media_url TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='messages' AND column_name='duration') THEN
+    ALTER TABLE public.messages ADD COLUMN duration INTEGER;
+  END IF;
+END $$;
 
 -- Notifications table
 CREATE TABLE IF NOT EXISTS public.notifications (

@@ -339,6 +339,7 @@ function ReelCard({
 
 export function ReelsScreen() {
   const { user, isAuthenticated, setAuthView } = useAuthStore()
+  const { selectedPostId, navigateTo } = useAppStore()
   const [reels, setReels] = useState<Reel[]>([])
   const [loading, setLoading] = useState(true)
   const [currentIndex, setCurrentIndex] = useState(0)
@@ -354,7 +355,27 @@ export function ReelsScreen() {
       const userId = user?.id || ''
       const res = await fetch(`/api/posts?type=video&limit=20&userId=${userId}`)
       const data = await res.json()
-      if (res.ok) setReels(data.posts || [])
+      if (res.ok) {
+        const fetchedReels = data.posts || []
+        setReels(fetchedReels)
+
+        // If navigated here with a specific postId, find and scroll to it
+        if (selectedPostId) {
+          const targetIndex = fetchedReels.findIndex((r: Reel) => r.id === selectedPostId)
+          if (targetIndex >= 0) {
+            setCurrentIndex(targetIndex)
+            // Scroll to the target reel after render
+            setTimeout(() => {
+              if (containerRef.current) {
+                const itemHeight = containerRef.current.clientHeight
+                containerRef.current.scrollTop = targetIndex * itemHeight
+              }
+            }, 100)
+          }
+          // Clear selectedPostId so it doesn't persist on next visit
+          navigateTo('reels')
+        }
+      }
     } catch (err) {
       console.error('Fetch reels error:', err)
     } finally {

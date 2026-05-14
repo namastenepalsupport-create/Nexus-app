@@ -308,18 +308,26 @@ export function ProfileScreen() {
                 )}
               </>
             ) : (
-              <motion.button
-                whileTap={{ scale: 0.97 }}
-                onClick={handleFollow}
-                disabled={followLoading}
-                className={`flex-1 py-2.5 text-sm font-semibold rounded-xl transition-all ${
-                  profile.is_following
-                    ? 'bg-secondary text-secondary-foreground hover:bg-destructive/10 hover:text-destructive'
-                    : 'bg-foreground text-background hover:opacity-90'
-                }`}
-              >
-                {profile.is_following ? 'Following' : 'Follow'}
-              </motion.button>
+              <>
+                <motion.button
+                  whileTap={{ scale: 0.97 }}
+                  onClick={handleFollow}
+                  disabled={followLoading}
+                  className={`flex-1 py-2.5 text-sm font-semibold rounded-xl transition-all ${
+                    profile.is_following
+                      ? 'bg-secondary text-secondary-foreground hover:bg-destructive/10 hover:text-destructive'
+                      : 'bg-foreground text-background hover:opacity-90'
+                  }`}
+                >
+                  {profile.is_following ? 'Following' : 'Follow'}
+                </motion.button>
+                <button
+                  onClick={() => navigateTo('messages', { userId: profile.id })}
+                  className="flex-1 py-2.5 bg-secondary text-sm font-semibold rounded-xl hover:bg-secondary/80 transition-colors"
+                >
+                  Message
+                </button>
+              </>
             )}
           </div>
         )}
@@ -352,7 +360,12 @@ export function ProfileScreen() {
               transition={{ duration: 0.2, delay: Math.min(index * 0.03, 0.3) }}
               whileTap={{ scale: 0.95 }}
               className="aspect-square bg-muted relative cursor-pointer overflow-hidden"
-              onClick={() => navigateTo('home')}
+              onClick={() => {
+                const isVideo = post.type === 'video' || post.media_type === 'video'
+                if (isVideo && post.media_url) {
+                  navigateTo('reels', { postId: post.id })
+                }
+              }}
             >
               {(post.type === 'image' || post.media_type === 'image') && post.media_url ? (
                 <img src={post.media_url} alt="" className="w-full h-full object-cover" loading="lazy" />

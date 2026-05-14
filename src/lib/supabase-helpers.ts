@@ -184,6 +184,9 @@ CREATE TABLE IF NOT EXISTS public.posts (
   shares_count INTEGER DEFAULT 0,
   saves_count INTEGER DEFAULT 0,
   is_hidden BOOLEAN DEFAULT FALSE,
+  music_video_id TEXT,
+  music_title TEXT,
+  music_artist TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -311,6 +314,7 @@ CREATE TABLE IF NOT EXISTS public.messages (
   message_type TEXT DEFAULT 'text' CHECK (message_type IN ('text', 'image', 'video', 'voice', 'post_share', 'story_share', 'link')),
   content TEXT,
   media_url TEXT,
+  duration INTEGER,
   reply_to UUID REFERENCES public.messages(id) ON DELETE SET NULL,
   is_edited BOOLEAN DEFAULT FALSE,
   is_deleted BOOLEAN DEFAULT FALSE,
