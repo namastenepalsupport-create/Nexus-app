@@ -6,6 +6,16 @@ import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore } from '@/stores/app-store'
 import { BackIcon, SearchIcon, SendIcon, MicIcon, PlayIcon, PauseIcon, CloseIcon } from './nexus-icons'
 import { useCall } from '@/context/call-context'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 
 interface Conversation {
   conversation_id?: string
@@ -43,6 +53,9 @@ function formatDuration(seconds: number) {
   const secs = Math.floor(seconds % 60)
   return `${mins}:${secs.toString().padStart(2, '0')}`
 }
+
+// Reaction emojis constant
+const MSG_REACTION_EMOJIS = ['❤️', '😂', '😮', '😢', '👏', '🔥', '👍', '👎']
 
 // ─── Read Receipt Checkmark ──────────────────────────────────────
 function ReadReceipt({ seen, isOwn }: { seen: boolean; isOwn: boolean }) {
@@ -344,6 +357,16 @@ export function MessagesScreen() {
   // Track which chats we've marked as read
   const markedReadRef = useRef<Set<string>>(new Set())
 
+  // Long-press / context menu state
+  const [contextMenuMsg, setContextMenuMsg] = useState<ChatMessage | null>(null)
+  const [contextMenuPos, setContextMenuPos] = useState({ x: 0, y: 0 })
+  const [showReactions, setShowReactions] = useState(false)
+  const [activeReactionMsg, setActiveReactionMsg] = useState<string | null>(null)
+  const [messageReactions, setMessageReactions] = useState<Record<string, { id: string; user_id: string; emoji: string; user?: { username: string; profile_image: string | null } }[]>>({})
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [confirmUnsend, setConfirmUnsend] = useState(false)
+  const [confirmDeleteForMe, setConfirmDeleteForMe] = useState(false)
+
   // Auto-open chat when navigating from profile with selectedUserId
   useEffect(() => {
     if (selectedUserId && user && selectedUserId !== user.id) {
@@ -415,6 +438,44 @@ export function MessagesScreen() {
       }
     }
   }, [])
+
+  // Click-outside handler to dismiss context menu
+  useEffect(() => {
+    if (!contextMenuMsg) return
+    const handleClick = () => {
+      if (!showReactions) setContextMenuMsg(null)
+    }
+    document.addEventListener('click', handleClick)
+    return () => document.removeEventListener('click', handleClick)
+  }, [contextMenuMsg, showReactions])
+
+  // Fetch reactions for messages when chat opens
+  useEffect(() => {
+    if (messages.length === 0) return
+    const fetchAllReactions = async () => {
+      try {
+        // Batch fetch reactions for all visible messages
+        const msgIds = messages.map(m => m.id)
+        const reactionPromises = msgIds.map(id =>
+          fetch(`/api/messages/reactions?messageId=${id}`)
+            .then(r => r.json())
+            .then(d => ({ id, reactions: d.reactions || [] }))
+            .catch(() => ({ id, reactions: [] }))
+        )
+        const results = await Promise.all(reactionPromises)
+        const newReactions: Record<string, { id: string; user_id: string; emoji: string; user?: { username: string; profile_image: string | null } }[]> = {}
+        results.forEach(r => {
+          if (r.reactions.length > 0) {
+            newReactions[r.id] = r.reactions
+          }
+        })
+        setMessageReactions(prev => ({ ...prev, ...newReactions }))
+      } catch {
+        // Silently fail - reactions are optional
+      }
+    }
+    fetchAllReactions()
+  }, [messages.length > 0 ? messages[messages.length - 1]?.id : ''])
 
   const fetchConversations = useCallback(async () => {
     if (!user) return
@@ -679,6 +740,130 @@ export function MessagesScreen() {
     })
   }
 
+  // ─── Long press handlers ────────────────────────────────────
+  const handleTouchStart = (msg: ChatMessage, e: React.TouchEvent) => {
+    longPressTimerRef.current = setTimeout(() => {
+      const touch = e.touches[0]
+      setContextMenuMsg(msg)
+      setContextMenuPos({ x: touch.clientX, y: touch.clientY })
+      setActiveReactionMsg(msg.id)
+      setShowReactions(true)
+      // Haptic feedback
+      if (navigator.vibrate) navigator.vibrate(30)
+    }, 500) // 500ms long press
+  }
+
+  const handleTouchEnd = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current)
+      longPressTimerRef.current = null
+    }
+  }
+
+  const handleContextMenu = (msg: ChatMessage, e: React.MouseEvent) => {
+    e.preventDefault()
+    setContextMenuMsg(msg)
+    setContextMenuPos({ x: e.clientX, y: e.clientY })
+    setActiveReactionMsg(msg.id)
+    setShowReactions(true)
+  }
+
+  // ─── Reaction handler ───────────────────────────────────────
+  const handleReactToMessage = async (emoji: string) => {
+    if (!user || !contextMenuMsg) return
+    setShowReactions(false)
+
+    try {
+      const res = await fetch('/api/messages/reactions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message_id: contextMenuMsg.id,
+          user_id: user.id,
+          emoji,
+        }),
+      })
+      const data = await res.json()
+
+      // Update local reactions state
+      setMessageReactions(prev => {
+        const current = prev[contextMenuMsg.id] || []
+        if (data.removed) {
+          // Remove the reaction
+          return {
+            ...prev,
+            [contextMenuMsg.id]: current.filter(r => !(r.user_id === user.id && r.emoji === emoji))
+          }
+        } else if (data.reaction) {
+          // Add the reaction (remove any existing one from this user first to avoid duplicates)
+          const filtered = current.filter(r => r.user_id !== user.id || r.emoji !== emoji)
+          return {
+            ...prev,
+            [contextMenuMsg.id]: [...filtered, data.reaction]
+          }
+        }
+        return prev
+      })
+    } catch (err) {
+      console.error('React to message error:', err)
+    }
+
+    // Close after a brief delay so user can see the reaction was added
+    setTimeout(() => {
+      setContextMenuMsg(null)
+      setActiveReactionMsg(null)
+    }, 300)
+  }
+
+  // ─── Delete/unsend handlers ─────────────────────────────────
+  const handleUnsendMessage = async () => {
+    if (!user || !contextMenuMsg) return
+    setConfirmUnsend(false)
+    setContextMenuMsg(null)
+
+    try {
+      const res = await fetch('/api/messages', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message_id: contextMenuMsg.id,
+          user_id: user.id,
+          mode: 'unsend',
+        }),
+      })
+      if (res.ok) {
+        // Remove message from local state
+        setMessages(prev => prev.filter(m => m.id !== contextMenuMsg.id))
+      }
+    } catch (err) {
+      console.error('Unsend message error:', err)
+    }
+  }
+
+  const handleDeleteForMe = async () => {
+    if (!user || !contextMenuMsg) return
+    setConfirmDeleteForMe(false)
+    setContextMenuMsg(null)
+
+    try {
+      const res = await fetch('/api/messages', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message_id: contextMenuMsg.id,
+          user_id: user.id,
+          mode: 'delete_for_me',
+        }),
+      })
+      if (res.ok) {
+        // Remove message from local state
+        setMessages(prev => prev.filter(m => m.id !== contextMenuMsg.id))
+      }
+    } catch (err) {
+      console.error('Delete for me error:', err)
+    }
+  }
+
   // ─── Chat View ────────────────────────────────────────────────
   if (selectedChat) {
     const chatUser = conversations.find(c => c.user.id === selectedChat)?.user || (selectedChat === profileChatUser?.id ? profileChatUser : undefined)
@@ -686,7 +871,7 @@ export function MessagesScreen() {
 
     return (
     <>
-    <div className="h-[calc(100vh-8rem)] flex flex-col">
+    <div className="h-[calc(100vh-8rem)] flex flex-col relative">
         {/* Chat Header - FIXED at top */}
         <div className="flex-shrink-0 flex items-center gap-3 px-4 py-3 border-b border-border bg-background/80 backdrop-blur-sm">
           <motion.button
@@ -763,7 +948,7 @@ export function MessagesScreen() {
             const isCallLog = msg.message_type === 'call_audio' || msg.message_type === 'call_video'
             const isStoryReply = msg.message_type === 'story_reply'
 
-            // Call log entries are centered system messages
+            // Call log entries are centered system messages — no long-press
             if (isCallLog) {
               return <CallLogBubble key={msg.id} msg={msg} isOwn={isOwn} />
             }
@@ -777,7 +962,11 @@ export function MessagesScreen() {
                 className={`flex ${isOwn ? 'justify-end' : 'justify-start'}`}
               >
                 <div
-                  className={`${
+                  onTouchStart={(e) => handleTouchStart(msg, e)}
+                  onTouchEnd={handleTouchEnd}
+                  onTouchMove={handleTouchEnd}
+                  onContextMenu={(e) => handleContextMenu(msg, e)}
+                  className={`relative ${
                     isVoice ? 'min-w-[200px]' : isStoryReply ? 'max-w-[80%]' : 'max-w-[75%]'
                   } px-4 py-2.5 ${
                     isOwn
@@ -796,6 +985,32 @@ export function MessagesScreen() {
                   ) : (
                     <p className="text-sm break-words leading-relaxed">{msg.message}</p>
                   )}
+
+                  {/* Reactions display */}
+                  {messageReactions[msg.id] && messageReactions[msg.id].length > 0 && (
+                    <div className="flex flex-wrap gap-0.5 mt-1">
+                      {Object.entries(
+                        messageReactions[msg.id].reduce((acc, r) => {
+                          acc[r.emoji] = (acc[r.emoji] || 0) + 1
+                          return acc
+                        }, {} as Record<string, number>)
+                      ).map(([emoji, count]) => (
+                        <span
+                          key={emoji}
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-white/10 text-xs cursor-pointer hover:bg-white/20"
+                          onClick={() => {
+                            // Toggle reaction on tap
+                            setContextMenuMsg(msg)
+                            handleReactToMessage(emoji)
+                          }}
+                        >
+                          {emoji}{count > 1 ? <span className="text-[10px] opacity-60">{count}</span> : null}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Timestamp + read receipt */}
                   <div className={`flex items-center gap-1.5 mt-1 ${isOwn ? 'justify-end' : ''}`}>
                     <span className={`text-[10px] ${isOwn ? 'text-background/50' : 'text-muted-foreground'}`}>
                       {formatTime(msg.created_at)}
@@ -808,6 +1023,127 @@ export function MessagesScreen() {
           })}
           <div ref={messagesEndRef} />
         </div>
+
+        {/* Reaction Picker Overlay */}
+        <AnimatePresence>
+          {showReactions && activeReactionMsg && (
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 10 }}
+              className="absolute left-0 right-0 bottom-16 z-50 flex justify-center"
+              onClick={() => { setShowReactions(false); setActiveReactionMsg(null) }}
+            >
+              <div className="bg-foreground/95 backdrop-blur-xl rounded-full px-3 py-2 flex items-center gap-1 shadow-xl border border-border/20">
+                {MSG_REACTION_EMOJIS.map(emoji => (
+                  <motion.button
+                    key={emoji}
+                    whileTap={{ scale: 1.3 }}
+                    onClick={(e) => { e.stopPropagation(); handleReactToMessage(emoji) }}
+                    className="text-2xl p-1.5 hover:bg-white/10 rounded-full transition-colors"
+                  >
+                    {emoji}
+                  </motion.button>
+                ))}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Context Menu (Unsend / Delete for Me) */}
+        <AnimatePresence>
+          {contextMenuMsg && !showReactions && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-50"
+              onClick={() => setContextMenuMsg(null)}
+            >
+              <motion.div
+                initial={{ opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.9 }}
+                className="absolute bg-background border border-border rounded-xl shadow-xl overflow-hidden min-w-[180px]"
+                style={{
+                  top: Math.min(contextMenuPos.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 200),
+                  left: Math.min(contextMenuPos.x, (typeof window !== 'undefined' ? window.innerWidth : 400) - 200),
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                {contextMenuMsg.sender_id === user?.id && (
+                  <>
+                    <button
+                      onClick={() => { setConfirmUnsend(true) }}
+                      className="w-full flex items-center gap-3 px-4 py-3 text-sm text-red-500 hover:bg-accent transition-colors"
+                    >
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                      </svg>
+                      Unsend
+                    </button>
+                    <button
+                      onClick={() => { setConfirmDeleteForMe(true) }}
+                      className="w-full flex items-center gap-3 px-4 py-3 text-sm text-foreground/80 hover:bg-accent transition-colors border-t border-border"
+                    >
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
+                      </svg>
+                      Delete for Me
+                    </button>
+                  </>
+                )}
+                {contextMenuMsg.sender_id !== user?.id && (
+                  <button
+                    onClick={() => { setConfirmDeleteForMe(true) }}
+                    className="w-full flex items-center gap-3 px-4 py-3 text-sm text-foreground/80 hover:bg-accent transition-colors"
+                  >
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
+                    </svg>
+                    Delete for Me
+                  </button>
+                )}
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Unsend Confirmation */}
+        <AlertDialog open={confirmUnsend} onOpenChange={setConfirmUnsend}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Unsend Message?</AlertDialogTitle>
+              <AlertDialogDescription>
+                This will remove the message for everyone. The other person won&apos;t be able to see it anymore.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction onClick={handleUnsendMessage} className="bg-red-600 text-white hover:bg-red-700 border-none">
+                Unsend
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        {/* Delete for Me Confirmation */}
+        <AlertDialog open={confirmDeleteForMe} onOpenChange={setConfirmDeleteForMe}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete for Me?</AlertDialogTitle>
+              <AlertDialogDescription>
+                This message will only be deleted from your chat. The other person will still be able to see it.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction onClick={handleDeleteForMe} className="bg-red-600 text-white hover:bg-red-700 border-none">
+                Delete
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
 
         {/* Message Input - FIXED at bottom */}
         <div className="flex-shrink-0 px-4 py-3 border-t border-border bg-background">

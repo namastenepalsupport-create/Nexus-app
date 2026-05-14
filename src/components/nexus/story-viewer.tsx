@@ -120,13 +120,15 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
     }
   }, [storyIndex, groupIndex, storyGroups])
 
-  // Progress timer - always runs, no pause
+  // Progress timer - pauses when menu, delete dialog, or viewers panel is open
   useEffect(() => {
     if (!currentStory) return
+    // Pause timer when any overlay is showing
+    if (showDeleteDialog || showMenu || showViewers || showReactions) return
 
     const duration = (currentStory.duration || 5) * 1000
     const interval = 50
-    let elapsed = 0
+    let elapsed = (progress / 100) * duration // Resume from current progress
 
     timerRef.current = setInterval(() => {
       elapsed += interval
@@ -139,7 +141,7 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
     return () => {
       if (timerRef.current) clearInterval(timerRef.current)
     }
-  }, [currentStory, groupIndex, storyIndex, goNext])
+  }, [currentStory, groupIndex, storyIndex, goNext, showDeleteDialog, showMenu, showViewers, showReactions, progress])
 
   // Extract YouTube video ID from music_url
   const getYouTubeId = useCallback((url: string | null) => {

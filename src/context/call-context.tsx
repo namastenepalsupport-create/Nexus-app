@@ -15,6 +15,7 @@ interface CallContextValue {
   answerCall: () => Promise<void>
   endCall: () => void
   rejectCall: () => void
+  replaceVideoTrack: (newStream: MediaStream) => Promise<void>
 }
 
 const CallContext = createContext<CallContextValue | null>(null)
@@ -34,6 +35,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     answerCall: webrtc.answerCall,
     endCall: webrtc.endCall,
     rejectCall: webrtc.rejectCall,
+    replaceVideoTrack: webrtc.replaceVideoTrack,
   }), [
     webrtc.callState,
     webrtc.callType,
@@ -45,6 +47,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     webrtc.answerCall,
     webrtc.endCall,
     webrtc.rejectCall,
+    webrtc.replaceVideoTrack,
   ])
 
   return (

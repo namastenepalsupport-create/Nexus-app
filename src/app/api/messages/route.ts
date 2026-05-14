@@ -41,8 +41,8 @@ async function checkColumnExists(column: string): Promise<boolean> {
  * Attempt to add missing columns to the messages table via Supabase Management API.
  * Called from the /api/migrate endpoint.
  */
-export async function addMissingMessageColumns(): Promise<{ duration: boolean; media_url: boolean }> {
-  const result = { duration: false, media_url: false }
+export async function addMissingMessageColumns(): Promise<{ duration: boolean; media_url: boolean; deleted_for: boolean }> {
+  const result = { duration: false, media_url: false, deleted_for: false }
 
   // Try adding via Supabase Management API
   const projectRef = supabaseUrl.replace('https://', '').replace('.supabase.co', '')
@@ -51,16 +51,22 @@ export async function addMissingMessageColumns(): Promise<{ duration: boolean; m
   const columnsToAdd: string[] = []
   if (!(await checkColumnExists('duration'))) columnsToAdd.push('duration')
   if (!(await checkColumnExists('media_url'))) columnsToAdd.push('media_url')
+  if (!(await checkColumnExists('deleted_for'))) columnsToAdd.push('deleted_for')
 
   if (columnsToAdd.length === 0) {
-    return { duration: true, media_url: true }
+    return { duration: true, media_url: true, deleted_for: true }
   }
 
   // Try using exec_sql RPC first
   for (const col of columnsToAdd) {
     try {
       const supabase = createClient(supabaseUrl, serviceKey)
-      const colDef = col === 'duration' ? 'INTEGER DEFAULT 0' : 'TEXT'
+      const colDefs: Record<string, string> = {
+        duration: 'INTEGER DEFAULT 0',
+        media_url: 'TEXT',
+        deleted_for: 'TEXT DEFAULT NULL',
+      }
+      const colDef = colDefs[col] || 'TEXT'
       await supabase.rpc('exec_sql', {
         sql: `ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS ${col} ${colDef};`
       })
@@ -69,7 +75,12 @@ export async function addMissingMessageColumns(): Promise<{ duration: boolean; m
     } catch {
       // RPC doesn't exist or failed — try Management API with service key
       try {
-        const colDef = col === 'duration' ? 'INTEGER DEFAULT 0' : 'TEXT'
+        const colDefs: Record<string, string> = {
+          duration: 'INTEGER DEFAULT 0',
+          media_url: 'TEXT',
+          deleted_for: 'TEXT DEFAULT NULL',
+        }
+        const colDef = colDefs[col] || 'TEXT'
         const response = await fetch(managementUrl, {
           method: 'POST',
           headers: {
@@ -147,9 +158,10 @@ export async function GET(req: NextRequest) {
       // Build select string based on which columns exist
       const hasDuration = await checkColumnExists('duration')
       const hasMediaUrl = await checkColumnExists('media_url')
-      const selectCols = hasDuration && hasMediaUrl
+      const hasDeletedFor = await checkColumnExists('deleted_for')
+      const selectCols = hasDuration && hasMediaUrl && hasDeletedFor
         ? '*'
-        : `id, conversation_id, sender_id, message_type, content, is_deleted, is_edited, reply_to, created_at, updated_at${hasMediaUrl ? ', media_url' : ''}${hasDuration ? ', duration' : ''}`
+        : `id, conversation_id, sender_id, message_type, content, is_deleted, is_edited, reply_to, created_at, updated_at${hasMediaUrl ? ', media_url' : ''}${hasDuration ? ', duration' : ''}${hasDeletedFor ? ', deleted_for' : ''}`
 
       // Fetch messages in this conversation
       const { data: messages, error: msgError } = await supabase
@@ -188,6 +200,13 @@ export async function GET(req: NextRequest) {
         })
       }
 
+      // Filter out messages deleted for the current user (deleted_for contains their user ID)
+      const filteredMessages = messages?.filter(m => {
+        if (!m.deleted_for) return true
+        const deletedForIds = m.deleted_for.split(',').map((id: string) => id.trim())
+        return !deletedForIds.includes(userId)
+      }) || []
+
       // Get the other user's last_read_at to determine seen status
       const { data: otherParticipant } = await supabase
         .from('conversation_participants')
@@ -199,7 +218,7 @@ export async function GET(req: NextRequest) {
       const otherLastReadAt = otherParticipant?.last_read_at
 
       // Fetch sender profiles
-      const senderIds = new Set(messages?.map(m => m.sender_id) || [])
+      const senderIds = new Set(filteredMessages.map(m => m.sender_id) || [])
       let senderMap = new Map()
       if (senderIds.size > 0) {
         const { data: profiles } = await supabase
@@ -210,7 +229,7 @@ export async function GET(req: NextRequest) {
       }
 
       // Normalize messages for frontend compatibility
-      const enrichedMessages = messages?.map(m => {
+      const enrichedMessages = filteredMessages.map(m => {
         // Determine if the message has been seen by the other user
         // A message is "seen" if the other user's last_read_at >= message created_at
         let seen = false
@@ -233,7 +252,7 @@ export async function GET(req: NextRequest) {
           media_url: m.media_url || null,
           duration: m.duration || null,
         }
-      }) || []
+      })
 
       return NextResponse.json({ messages: enrichedMessages, conversationId: convoId })
     }
@@ -538,5 +557,124 @@ export async function PUT(req: NextRequest) {
   } catch (error) {
     console.error('Mark as read error:', error)
     return NextResponse.json({ error: 'Failed to mark messages as read' }, { status: 500 })
+  }
+}
+
+// DELETE unsend or delete_for_me
+export async function DELETE(req: NextRequest) {
+  try {
+    const supabase = createClient(supabaseUrl, serviceKey)
+    const { message_id, user_id, mode } = await req.json()
+
+    if (!message_id || !user_id || !mode) {
+      return NextResponse.json({ error: 'message_id, user_id, and mode are required' }, { status: 400 })
+    }
+
+    if (mode !== 'unsend' && mode !== 'delete_for_me') {
+      return NextResponse.json({ error: 'mode must be "unsend" or "delete_for_me"' }, { status: 400 })
+    }
+
+    // Fetch the message to verify it exists
+    const { data: message, error: fetchError } = await supabase
+      .from('messages')
+      .select('id, sender_id, deleted_for')
+      .eq('id', message_id)
+      .single()
+
+    if (fetchError || !message) {
+      return NextResponse.json({ error: 'Message not found' }, { status: 404 })
+    }
+
+    if (mode === 'unsend') {
+      // Only the sender can unsend a message
+      if (message.sender_id !== user_id) {
+        return NextResponse.json({ error: 'You can only unsend your own messages' }, { status: 403 })
+      }
+
+      // Set is_deleted = true (hides it for BOTH users)
+      const { error: updateError } = await supabase
+        .from('messages')
+        .update({ is_deleted: true })
+        .eq('id', message_id)
+
+      if (updateError) {
+        console.error('Unsend message error:', updateError)
+        return NextResponse.json({ error: 'Failed to unsend message' }, { status: 400 })
+      }
+
+      // Delete all reactions for this message
+      try {
+        await supabase
+          .from('message_reactions')
+          .delete()
+          .eq('message_id', message_id)
+      } catch (reactionErr) {
+        // Reactions table may not exist; log but don't fail
+        console.warn('Could not delete message reactions:', reactionErr)
+      }
+
+      return NextResponse.json({ success: true })
+    }
+
+    // mode === 'delete_for_me'
+    const hasDeletedFor = await checkColumnExists('deleted_for')
+
+    if (hasDeletedFor) {
+      // Try to add the column in case it doesn't actually exist yet
+      await addMissingMessageColumns()
+
+      // Re-check after migration attempt
+      const stillExists = await checkColumnExists('deleted_for')
+
+      if (stillExists) {
+        // Append the user_id to the comma-separated deleted_for column
+        const currentDeletedFor = (message as any).deleted_for || ''
+        const existingIds = currentDeletedFor ? currentDeletedFor.split(',').map((id: string) => id.trim()) : []
+
+        // Only add if not already present
+        if (!existingIds.includes(user_id)) {
+          const newDeletedFor = existingIds.length > 0
+            ? `${existingIds.join(',')},${user_id}`
+            : user_id
+
+          const { error: updateError } = await supabase
+            .from('messages')
+            .update({ deleted_for: newDeletedFor })
+            .eq('id', message_id)
+
+          if (updateError) {
+            console.error('Delete for me error (deleted_for update):', updateError)
+            // Fallback to is_deleted = true
+            const { error: fallbackError } = await supabase
+              .from('messages')
+              .update({ is_deleted: true })
+              .eq('id', message_id)
+
+            if (fallbackError) {
+              console.error('Delete for me fallback error:', fallbackError)
+              return NextResponse.json({ error: 'Failed to delete message' }, { status: 400 })
+            }
+          }
+        }
+
+        return NextResponse.json({ success: true })
+      }
+    }
+
+    // Fallback: deleted_for column doesn't exist, use is_deleted = true
+    const { error: fallbackError } = await supabase
+      .from('messages')
+      .update({ is_deleted: true })
+      .eq('id', message_id)
+
+    if (fallbackError) {
+      console.error('Delete for me fallback error:', fallbackError)
+      return NextResponse.json({ error: 'Failed to delete message' }, { status: 400 })
+    }
+
+    return NextResponse.json({ success: true })
+  } catch (error) {
+    console.error('Delete message error:', error)
+    return NextResponse.json({ error: 'Failed to delete message' }, { status: 500 })
   }
 }

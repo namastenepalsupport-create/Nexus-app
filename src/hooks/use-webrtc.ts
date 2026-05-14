@@ -127,6 +127,7 @@ export function useWebRTC(userId: string) {
   const socketRef = useRef<Socket | null>(null)
   const pcRef = useRef<RTCPeerConnection | null>(null)
   const localStreamRef = useRef<MediaStream | null>(null)
+  const targetUserIdRef = useRef<string | null>(null)
 
   const cleanup = useCallback(() => {
     if (pcRef.current) {
@@ -137,6 +138,7 @@ export function useWebRTC(userId: string) {
       localStreamRef.current.getTracks().forEach(t => t.stop())
       localStreamRef.current = null
     }
+    targetUserIdRef.current = null
     setLocalStream(null)
     setRemoteStream(null)
     setCallState('idle')
@@ -272,6 +274,7 @@ export function useWebRTC(userId: string) {
       })
 
       setCallState('outgoing')
+      targetUserIdRef.current = targetUserId
     } catch (err) {
       console.error('Failed to start call:', err)
       cleanup()
@@ -355,6 +358,7 @@ export function useWebRTC(userId: string) {
       })
 
       setCallState('connected')
+      targetUserIdRef.current = incomingCall.callerId
     } catch (err) {
       console.error('Failed to answer call:', err)
       cleanup()
@@ -362,19 +366,32 @@ export function useWebRTC(userId: string) {
   }, [incomingCall, cleanup])
 
   const endCall = useCallback(() => {
-    const targetId = incomingCall?.callerId
+    const targetId = targetUserIdRef.current || incomingCall?.callerId
     if (targetId && socketRef.current) {
       socketRef.current.emit('call-end', { targetUserId: targetId })
     }
+    targetUserIdRef.current = null
     cleanup()
   }, [incomingCall, cleanup])
 
   const rejectCall = useCallback(() => {
-    if (incomingCall?.callerId && socketRef.current) {
-      socketRef.current.emit('call-end', { targetUserId: incomingCall.callerId })
+    const targetId = targetUserIdRef.current || incomingCall?.callerId
+    if (targetId && socketRef.current) {
+      socketRef.current.emit('call-end', { targetUserId: targetId })
     }
+    targetUserIdRef.current = null
     cleanup()
   }, [incomingCall, cleanup])
+
+  const replaceVideoTrack = useCallback(async (newStream: MediaStream) => {
+    if (!pcRef.current) return
+    const senders = pcRef.current.getSenders()
+    const videoSender = senders.find(s => s.track?.kind === 'video')
+    const newVideoTrack = newStream.getVideoTracks()[0]
+    if (videoSender && newVideoTrack) {
+      await videoSender.replaceTrack(newVideoTrack)
+    }
+  }, [])
 
   return {
     callState,
@@ -387,5 +404,6 @@ export function useWebRTC(userId: string) {
     answerCall,
     endCall,
     rejectCall,
+    replaceVideoTrack,
   }
 }

@@ -33,7 +33,7 @@ const navItems = [
 export function AppShell() {
   const { currentPage, navigateTo } = useAppStore()
   const { user, isAuthenticated, isLoading, authView, setUser, setSession, setLoading, setAuthView } = useAuthStore()
-  const { callState, callType, callerName, localStream, remoteStream, answerCall, rejectCall, endCall } = useCall()
+  const { callState, callType, callerName, localStream, remoteStream, answerCall, rejectCall, endCall, replaceVideoTrack } = useCall()
 
   // Initialize auth from localStorage
   useEffect(() => {
@@ -307,6 +307,7 @@ export function AppShell() {
           onAnswer={answerCall}
           onReject={rejectCall}
           onEnd={endCall}
+          onSwitchCameraTrack={replaceVideoTrack}
         />
       )}
     </div>

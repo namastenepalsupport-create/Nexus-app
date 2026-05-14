@@ -15,6 +15,7 @@ interface CallOverlayProps {
   onAnswer: () => void
   onReject: () => void
   onEnd: () => void
+  onSwitchCameraTrack?: (newStream: MediaStream) => void
 }
 
 function formatDuration(seconds: number): string {
@@ -32,12 +33,14 @@ export function CallOverlay({
   onAnswer,
   onReject,
   onEnd,
+  onSwitchCameraTrack,
 }: CallOverlayProps) {
   const remoteVideoRef = useRef<HTMLVideoElement>(null)
   const localVideoRef = useRef<HTMLVideoElement>(null)
   const [callDuration, setCallDuration] = useState(0)
   const [isMuted, setIsMuted] = useState(false)
   const [isSpeakerOn, setIsSpeakerOn] = useState(true)
+  const [isEarpieceMode, setIsEarpieceMode] = useState(false)
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user')
 
   // Attach remote stream to video element
@@ -66,6 +69,16 @@ export function CallOverlay({
     return () => clearInterval(interval)
   }, [callState])
 
+  // Reset controls when call state changes
+  useEffect(() => {
+    if (callState === 'idle') {
+      setIsMuted(false)
+      setIsSpeakerOn(true)
+      setIsEarpieceMode(false)
+      setFacingMode('user')
+    }
+  }, [callState])
+
   // Toggle mute
   const toggleMute = () => {
     if (localStream) {
@@ -76,8 +89,27 @@ export function CallOverlay({
     }
   }
 
-  // Toggle speaker (visual only - actual speaker switching is complex on web)
-  const toggleSpeaker = () => {
+  // Toggle speaker using HTML5 setSinkId API
+  const toggleSpeaker = async () => {
+    if (remoteVideoRef.current && typeof remoteVideoRef.current.setSinkId === 'function') {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices()
+        const audioOutputs = devices.filter(d => d.kind === 'audiooutput')
+
+        if (isSpeakerOn && audioOutputs.length > 1) {
+          // Switch to earpiece (first non-speaker device)
+          const earpiece = audioOutputs.find(d => d.label.toLowerCase().includes('earpiece') || d.label.toLowerCase().includes('headphone'))
+          if (earpiece) {
+            await remoteVideoRef.current.setSinkId(earpiece.deviceId)
+          }
+        } else {
+          // Switch back to default (speaker)
+          await remoteVideoRef.current.setSinkId('')
+        }
+      } catch (err) {
+        console.error('Failed to switch audio output:', err)
+      }
+    }
     setIsSpeakerOn(!isSpeakerOn)
   }
 
@@ -104,6 +136,11 @@ export function CallOverlay({
         // Update the local video preview
         if (localVideoRef.current) {
           localVideoRef.current.srcObject = localStream
+        }
+
+        // Notify parent to update peer connection sender
+        if (onSwitchCameraTrack) {
+          onSwitchCameraTrack(localStream)
         }
 
         setFacingMode(newFacing)
@@ -306,6 +343,14 @@ export function CallOverlay({
                     />
                   ))}
                 </div>
+
+                {/* Hidden audio element for audio calls (for setSinkId) */}
+                <audio
+                  ref={remoteVideoRef as React.RefObject<HTMLAudioElement>}
+                  autoPlay
+                  playsInline
+                  className="hidden"
+                />
               </div>
             )}
 
@@ -313,6 +358,7 @@ export function CallOverlay({
             {callType === 'video' && localStream && (
               <div className="absolute top-4 right-4 w-28 h-40 rounded-2xl overflow-hidden border-2 border-white/20 shadow-lg z-10">
                 <video
+                  key={`local-${facingMode}`}
                   ref={localVideoRef}
                   autoPlay
                   playsInline
@@ -340,15 +386,10 @@ export function CallOverlay({
             )}
 
             {/* Bottom Controls */}
-            <div className="absolute bottom-0 left-0 right-0 pb-8 pt-6 px-6">
-              <div className="bg-black/40 backdrop-blur-md rounded-3xl px-6 py-5 flex items-center justify-center gap-5">
+            <div className="absolute bottom-0 left-0 right-0 pb-8 pt-6 px-4">
+              <div className="bg-black/40 backdrop-blur-md rounded-3xl px-4 py-5 flex items-center justify-center gap-4">
                 {/* Mute */}
-                <button
-                  onClick={toggleMute}
-                  className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors ${
-                    isMuted ? 'bg-white' : 'bg-white/20'
-                  }`}
-                >
+                <button onClick={toggleMute} className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors ${isMuted ? 'bg-white' : 'bg-white/20'}`} title={isMuted ? 'Unmute' : 'Mute'}>
                   {isMuted ? (
                     <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5 text-red-500">
                       <path d="M11 5L6 9H2V15H6L11 19V5Z" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
@@ -364,13 +405,8 @@ export function CallOverlay({
                   )}
                 </button>
 
-                {/* Speaker */}
-                <button
-                  onClick={toggleSpeaker}
-                  className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors ${
-                    isSpeakerOn ? 'bg-white/20' : 'bg-white'
-                  }`}
-                >
+                {/* Speaker / Earpiece toggle */}
+                <button onClick={toggleSpeaker} className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors ${isSpeakerOn ? 'bg-white/20' : 'bg-white'}`} title={isSpeakerOn ? 'Switch to earpiece' : 'Switch to speaker'}>
                   {isSpeakerOn ? (
                     <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5 text-white">
                       <path d="M11 5L6 9H2V15H6L11 19V5Z" fill="currentColor" />
@@ -387,10 +423,7 @@ export function CallOverlay({
                 </button>
 
                 {/* End Call */}
-                <button
-                  onClick={onEnd}
-                  className="w-14 h-14 rounded-full bg-red-500 flex items-center justify-center active:scale-90 transition-transform"
-                >
+                <button onClick={onEnd} className="w-14 h-14 rounded-full bg-red-500 flex items-center justify-center active:scale-90 transition-transform">
                   <svg viewBox="0 0 24 24" fill="none" className="w-6 h-6 text-white">
                     <path d="M22 16.92V19.92C22 20.48 21.56 20.93 21 20.97C20.17 21.03 19.35 20.99 18.55 20.84C16.87 20.51 15.29 19.83 13.9 18.85C12.62 17.96 11.51 16.87 10.62 15.59C9.64 14.2 8.96 12.62 8.63 10.94C8.48 10.14 8.44 9.32 8.5 8.49C8.54 7.93 8.99 7.5 9.55 7.5H12.55C13.02 7.5 13.42 7.84 13.49 8.3C13.55 8.74 13.66 9.17 13.81 9.58C13.93 9.9 13.85 10.26 13.6 10.5L12.31 11.79C13.13 13.3 14.39 14.56 15.9 15.38L17.19 14.09C17.43 13.85 17.79 13.77 18.11 13.89C18.52 14.04 18.95 14.15 19.39 14.21C19.86 14.28 20.2 14.68 20.2 15.15V16.92H22Z" fill="currentColor" />
                   </svg>
@@ -398,19 +431,23 @@ export function CallOverlay({
 
                 {/* Switch Camera (video only) */}
                 {callType === 'video' && (
-                  <button
-                    onClick={switchCamera}
-                    className="w-12 h-12 rounded-full bg-white/20 flex items-center justify-center active:scale-90 transition-transform"
-                  >
+                  <button onClick={switchCamera} className="w-12 h-12 rounded-full bg-white/20 flex items-center justify-center active:scale-90 transition-transform" title="Flip camera">
                     <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5 text-white">
-                      <path d="M1 4V1H4" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
-                      <path d="M1 1L7 7" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
-                      <path d="M23 4V1H20" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
-                      <path d="M23 1L17 7" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
-                      <path d="M1 20V23H4" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
-                      <path d="M1 23L7 17" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
-                      <path d="M23 20V23H20" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
-                      <path d="M23 23L17 17" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
+                      <path d="M20 16v4H4v-4M16 4l4 4-4 4M8 4L4 8l4 4M12 4v12" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </button>
+                )}
+
+                {/* Earpiece mode (audio only) */}
+                {callType === 'audio' && (
+                  <button
+                    onClick={() => setIsEarpieceMode(!isEarpieceMode)}
+                    className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors ${isEarpieceMode ? 'bg-white' : 'bg-white/20'}`}
+                    title={isEarpieceMode ? 'Speaker mode' : 'Earpiece mode'}
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" className={`w-5 h-5 ${isEarpieceMode ? 'text-neutral-800' : 'text-white'}`}>
+                      <rect x="5" y="2" width="14" height="20" rx="3" stroke="currentColor" strokeWidth={1.5} />
+                      <circle cx="12" cy="18" r="1" fill="currentColor" />
                     </svg>
                   </button>
                 )}

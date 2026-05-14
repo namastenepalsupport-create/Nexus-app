@@ -570,3 +570,209 @@ Stage Summary:
 - Full Instagram-style music picker with genres, search, preview, effects, and start time
 - Replaced inline dropdown pickers in both story and upload screens
 - Added parent_id migration for threaded comments
+
+---
+Task ID: 2-reactions-api
+Agent: reactions-api
+Task: Create API route for message reactions (message_reactions table)
+
+Work Log:
+- Created directory `/src/app/api/messages/reactions/`
+- Created `/src/app/api/messages/reactions/route.ts` with GET and POST handlers
+- GET handler:
+  - Accepts `messageId` query parameter (required)
+  - Fetches all reactions for a given message from `message_reactions` table
+  - Joins with `profiles` table to include user data (id, username, profile_image)
+  - Returns `{ reactions: [...] }` with each reaction including `id, message_id, user_id, emoji, created_at, user: { id, username, profile_image }`
+  - Normalizes Supabase join result (handles array vs object for user field)
+  - Orders reactions by `created_at` ascending
+- POST handler:
+  - Accepts `message_id`, `user_id`, `emoji` in request body (all required)
+  - Toggle behavior: checks if the user already reacted with this emoji on this message
+  - If existing reaction found: deletes it and returns `{ removed: true }`
+  - If no existing reaction: inserts new one, fetches user profile, returns `{ reaction: { ...inserted, user: profile } }`
+  - Uses service role key (`SUPABASE_SERVICE_ROLE_KEY`) to bypass RLS
+  - Handles PGRST116 error code (no rows returned) gracefully when checking for existing reactions
+  - Falls back to null profile data if profile fetch fails
+- Uses `createClient` from `@supabase/supabase-js` with service role key for all operations
+- Environment variables: `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`
+- Lint passes clean with no errors
+
+Stage Summary:
+- Message reactions API route created at /api/messages/reactions
+- GET: fetches all reactions for a message with user profile data
+- POST: toggle behavior — insert reaction or remove existing one, returns appropriate response
+- Uses Supabase service role key to bypass RLS
+- Follows existing project patterns (same style as likes/route.ts toggle pattern)
+
+---
+Task ID: 2-api
+Agent: 2-api
+Task: Add DELETE endpoint to /api/messages/route.ts
+
+Work Log:
+- Read existing /src/app/api/messages/route.ts with GET, POST, PUT handlers and column migration system
+- Added `deleted_for` column support to `addMissingMessageColumns()`:
+  - Extended return type to include `deleted_for: boolean`
+  - Added `deleted_for` to `columnsToAdd` check array
+  - Added column definition `TEXT DEFAULT NULL` for `deleted_for`
+  - Added `deleted_for` to `colDefs` map used by both RPC and Management API migration paths
+- Updated GET handler for `deleted_for` filtering:
+  - Added `hasDeletedFor` check via `checkColumnExists('deleted_for')`
+  - Included `deleted_for` in dynamic select string construction
+  - After fetching messages, added post-query filter: splits `deleted_for` by comma, excludes messages where current user's ID is in the list
+  - Uses `filteredMessages` (instead of raw `messages`) for sender profile fetching and enrichment
+- Added DELETE handler with two modes:
+  - **unsend** mode: Verifies sender_id === user_id (returns 403 if not owner), sets is_deleted = true (hides for BOTH users), deletes all message_reactions for the message (with try/catch in case reactions table doesn't exist), returns { success: true }
+  - **delete_for_me** mode: Checks if `deleted_for` column exists; if yes, appends user_id to comma-separated `deleted_for` value (avoids duplicates); if column update fails, falls back to is_deleted = true; if column doesn't exist at all, falls back to is_deleted = true
+- All handlers use `createClient(supabaseUrl, serviceKey)` for Supabase operations
+- Follows existing error handling patterns (console.error + NextResponse.json with status codes)
+- Lint passes clean with no errors
+
+Stage Summary:
+- DELETE /api/messages endpoint added with unsend and delete_for_me modes
+- unsend: sets is_deleted=true (hides for both users), deletes reactions, verifies ownership (403 if not sender)
+- delete_for_me: appends user_id to deleted_for column (per-user deletion), falls back to is_deleted=true if column unavailable
+- GET handler filters out messages where deleted_for contains the requesting user's ID
+- deleted_for column added to addMissingMessageColumns migration system
+- Full backward compatibility maintained when deleted_for column doesn't exist
+
+---
+Task ID: 4-5-6-calls
+Agent: call-controls
+Task: Fix call disconnect sync, self-preview, and add call controls
+
+Work Log:
+- Fixed call disconnect sync: When the caller ends a call, `endCall()` couldn't find the target user ID because `incomingCall` is null for the caller
+  - Added `targetUserIdRef` to track the target user ID persistently across call states
+  - Set `targetUserIdRef.current = targetUserId` in `startCall()` after setting outgoing state
+  - Set `targetUserIdRef.current = incomingCall.callerId` in `answerCall()` after setting connected state
+  - Updated `endCall()` to use `targetUserIdRef.current || incomingCall?.callerId` for target ID resolution
+  - Updated `rejectCall()` with same fallback logic
+  - Reset `targetUserIdRef.current = null` in `cleanup()` and after emit in endCall/rejectCall
+- Added `replaceVideoTrack()` function to `use-webrtc.ts`:
+  - Finds the video sender in the peer connection and replaces its track with the new video track
+  - Enables camera flip to update the remote peer's view
+- Updated `call-overlay.tsx`:
+  - Added `onSwitchCameraTrack` prop for peer connection sender update on camera flip
+  - Added `isEarpieceMode` state for audio calls
+  - Updated `switchCamera()` to call `onSwitchCameraTrack()` after replacing the local stream track
+  - Updated `toggleSpeaker()` to use HTML5 `setSinkId` API for actual audio output device switching
+  - Added local video `key={local-${facingMode}}` to force re-render on camera flip
+  - Confirmed `muted`, `autoPlay`, `playsInline` attributes on local video element
+  - Added earpiece mode button (phone icon) for audio-only calls
+  - Added control reset on call state change to idle
+  - Added hidden `<audio>` element for audio calls (for setSinkId support)
+  - Replaced old flip camera SVG icon with simpler direction arrows icon
+  - Updated bottom controls layout with consistent gap-4 and px-4 padding
+- Updated `call-context.tsx`:
+  - Added `replaceVideoTrack` to `CallContextValue` interface
+  - Added `webrtc.replaceVideoTrack` to useMemo provider value and deps array
+- Updated `app-shell.tsx`:
+  - Destructured `replaceVideoTrack` from `useCall()`
+  - Passed `onSwitchCameraTrack={replaceVideoTrack}` to `CallOverlay`
+- Lint passes clean with no errors
+
+Stage Summary:
+- Call disconnect sync FIXED: Caller can now properly end calls — targetUserIdRef stores the target ID regardless of caller/receiver role
+- Camera flip now updates peer connection: onSwitchCameraTrack callback → replaceVideoTrack replaces sender track
+- Speaker toggle uses HTML5 setSinkId API for real audio output switching
+- Earpiece mode button added for audio calls
+- Local video preview forces re-render on camera flip with key prop
+- All controls reset properly when call ends
+
+---
+Task ID: 2-msg-ui
+Agent: 2-msg-ui
+Task: Update messages screen with long-press options and message reactions
+
+Work Log:
+- Read existing messages-screen.tsx (985 lines) — chat view with message bubbles, voice messages, call logs, story replies
+- Verified AlertDialog components exist at src/components/ui/alert-dialog.tsx
+- Verified reactions API exists at src/app/api/messages/reactions/route.ts (GET + POST with toggle behavior)
+- Verified DELETE endpoint exists at src/app/api/messages/route.ts (unsend + delete_for_me modes)
+- Added imports for AlertDialog components from @/components/ui/alert-dialog
+- Added MSG_REACTION_EMOJIS constant: ['❤️', '😂', '😮', '😢', '👏', '🔥', '👍', '👎']
+- Added new state variables:
+  - contextMenuMsg, contextMenuPos — tracks which message has context menu open and its position
+  - showReactions, activeReactionMsg — controls reaction picker visibility
+  - messageReactions — Record mapping message ID to array of reaction objects
+  - longPressTimerRef — timer ref for 500ms long-press detection
+  - confirmUnsend, confirmDeleteForMe — AlertDialog open states
+- Added long-press handlers:
+  - handleTouchStart: starts 500ms timer, opens reaction picker + context menu on long-press, with haptic feedback
+  - handleTouchEnd: clears long-press timer on touch end/move
+  - handleContextMenu: desktop right-click handler, opens reaction picker + context menu
+- Added handleReactToMessage: POSTs to /api/messages/reactions, toggles reaction locally (add/remove), auto-closes menu after 300ms
+- Added useEffect to batch-fetch reactions for all visible messages when chat opens (fires when last message ID changes)
+- Added click-outside useEffect to dismiss context menu when clicking outside (only when reactions picker is not showing)
+- Added handleUnsendMessage: calls DELETE /api/messages with mode 'unsend', removes message from local state
+- Added handleDeleteForMe: calls DELETE /api/messages with mode 'delete_for_me', removes message from local state
+- Modified message bubbles:
+  - Added onTouchStart, onTouchEnd, onTouchMove handlers for mobile long-press
+  - Added onContextMenu handler for desktop right-click
+  - Added `relative` class to message bubble div
+  - Added reactions display below message content — groups emojis with count, tap to toggle
+- Added reaction picker overlay: absolute positioned at bottom of chat, shows 8 emoji buttons with tap animation
+- Added context menu: fixed overlay with Unsend (own messages only) and Delete for Me options, positioned at click/touch location
+- Added AlertDialog confirmation dialogs for Unsend and Delete for Me with descriptive text
+- Added `relative` class to chat view container div for reaction picker positioning
+- Used `typeof window !== 'undefined'` guard for window references in style calculations
+- Lint passes clean with no errors
+
+Stage Summary:
+- Long-press (mobile) / right-click (desktop) opens reaction picker + context menu on message bubbles
+- Reaction picker shows 8 emoji options in a floating pill bar, with toggle behavior (tap to add/remove)
+- Reactions display inline below messages as grouped emoji badges with counts
+- Context menu shows "Unsend" (own messages) and "Delete for Me" (all messages) options
+- AlertDialog confirmations for both unsend and delete for me actions
+- Batch reactions fetched when chat opens; local state updated on reaction toggle
+- All existing functionality preserved: voice messages, call logs, story replies, read receipts, recording
+
+---
+Task ID: 1-6
+Agent: Main Agent
+Task: Fix Story delete dialog timing + Message long-press (Unsend/Delete for Me) + Message reactions + Call disconnect sync + Video call self-preview + Call controls
+
+Work Log:
+- Fixed Story delete button: Timer now pauses when showDeleteDialog, showMenu, showViewers, or showReactions is true, so the confirmation dialog opens instantly without the story advancing
+- Added DELETE endpoint to /api/messages/route.ts with two modes:
+  - "unsend": Sets is_deleted=true (removes for both users), deletes all message_reactions, verifies ownership
+  - "delete_for_me": Uses deleted_for column (comma-separated user IDs) for per-user deletion, falls back to is_deleted if column missing
+- Added deleted_for column to addMissingMessageColumns() with auto-migration
+- Updated GET messages handler to filter out messages where current user's ID is in deleted_for
+- Created /api/messages/reactions/route.ts:
+  - GET: Fetches all reactions for a message with user profile data
+  - POST: Toggle behavior - inserts or removes reaction (emoji per user per message)
+- Updated messages-screen.tsx with:
+  - Long-press detection (500ms timer) on message bubbles for mobile + right-click for desktop
+  - Context menu with "Unsend" and "Delete for Me" options (Unsend only for own messages)
+  - AlertDialog confirmation dialogs for both unsend and delete-for-me actions
+  - Reaction picker (8 emojis: ❤️😂😮😢👏🔥👍👎) appears on long-press
+  - Inline reaction display below messages (grouped emoji badges with counts)
+  - Batch reactions fetch when chat opens
+  - Haptic feedback on long-press (navigator.vibrate)
+- Fixed call disconnect sync in use-webrtc.ts:
+  - Added targetUserIdRef to persist target user ID across call lifecycle
+  - endCall and rejectCall now use targetUserIdRef instead of only incomingCall?.callerId
+  - Callers can now properly end calls (they know the targetUserId from startCall)
+  - cleanup() resets targetUserIdRef
+- Added replaceVideoTrack() to use-webrtc.ts for camera flip peer connection update
+- Updated call-context.tsx to expose replaceVideoTrack
+- Updated call-overlay.tsx with:
+  - onSwitchCameraTrack prop that calls replaceVideoTrack on camera flip
+  - Camera flip now updates the peer connection's video sender (remote user sees flipped camera)
+  - Speaker/earpiece toggle using HTML5 setSinkId API for actual audio output switching
+  - Earpiece mode button for audio-only calls
+  - Improved microphone mute with visual feedback
+  - Hidden <audio> element for audio call setSinkId support
+- Updated app-shell.tsx to pass replaceVideoTrack as onSwitchCameraTrack to CallOverlay
+- Lint passes clean with 0 errors
+
+Stage Summary:
+- Story delete dialog opens instantly (timer pauses when dialog shows)
+- Message long-press: Unsend (both users) + Delete for Me (current user only) with confirmation dialogs
+- Message reactions: Instagram-style emoji reactions on long-press, displayed inline below messages
+- Call disconnect: Both users properly disconnect when either one ends the call
+- Video call self-preview works with camera flip updating the peer connection
+- Call controls: Camera flip, speaker/earpiece toggle, microphone mute all functional
