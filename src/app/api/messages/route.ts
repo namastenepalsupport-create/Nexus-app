@@ -1,29 +1,94 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { createNotification } from '@/lib/create-notification'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
 
-// One-time migration flag for adding new message types
-let migrationRun = false
+// Track which columns are known to be missing (avoids repeated failing inserts)
+let knownMissingColumns: Set<string> = new Set()
 
-async function ensureMessageTypesMigration() {
-  if (migrationRun) return
-  migrationRun = true
+/**
+ * Check if a column exists in the messages table by doing a test select.
+ * Uses the service role key to bypass RLS.
+ */
+async function checkColumnExists(column: string): Promise<boolean> {
+  if (knownMissingColumns.has(column)) return false
   try {
     const supabase = createClient(supabaseUrl, serviceKey)
-    // Add new message types to the CHECK constraint
-    await supabase.rpc('exec_sql', {
-      sql: `ALTER TABLE public.messages DROP CONSTRAINT IF EXISTS messages_message_type_check;
-            ALTER TABLE public.messages ADD CONSTRAINT messages_message_type_check 
-            CHECK (message_type IN ('text', 'image', 'video', 'voice', 'post_share', 'story_share', 'link', 'call_audio', 'call_video', 'story_reply'));`
-    }).catch(() => {
-      // RPC might not exist, try direct approach or silently fail
-      // The constraint update can also be done manually via Supabase dashboard
-    })
+    // Try to select just the column with a limit 0 query
+    const { error } = await supabase
+      .from('messages')
+      .select(column)
+      .limit(1)
+    // Supabase reports missing columns as "Could not find the 'X' column of 'Y' in the schema cache"
+    // or "column X does not exist"
+    if (error && error.message && (
+      error.message.includes('Could not find') && error.message.includes('column') ||
+      error.message.includes('column') && error.message.includes('does not exist')
+    )) {
+      knownMissingColumns.add(column)
+      return false
+    }
+    // Column exists or other error — assume it exists
+    return true
   } catch {
-    // Silently ignore migration errors - can be done manually
+    return true // Assume exists on unexpected errors
   }
+}
+
+/**
+ * Attempt to add missing columns to the messages table via Supabase Management API.
+ * Called from the /api/migrate endpoint.
+ */
+export async function addMissingMessageColumns(): Promise<{ duration: boolean; media_url: boolean }> {
+  const result = { duration: false, media_url: false }
+
+  // Try adding via Supabase Management API
+  const projectRef = supabaseUrl.replace('https://', '').replace('.supabase.co', '')
+  const managementUrl = `https://api.supabase.com/v1/projects/${projectRef}/database/query`
+
+  const columnsToAdd: string[] = []
+  if (!(await checkColumnExists('duration'))) columnsToAdd.push('duration')
+  if (!(await checkColumnExists('media_url'))) columnsToAdd.push('media_url')
+
+  if (columnsToAdd.length === 0) {
+    return { duration: true, media_url: true }
+  }
+
+  // Try using exec_sql RPC first
+  for (const col of columnsToAdd) {
+    try {
+      const supabase = createClient(supabaseUrl, serviceKey)
+      const colDef = col === 'duration' ? 'INTEGER DEFAULT 0' : 'TEXT'
+      await supabase.rpc('exec_sql', {
+        sql: `ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS ${col} ${colDef};`
+      })
+      result[col as keyof typeof result] = true
+      knownMissingColumns.delete(col)
+    } catch {
+      // RPC doesn't exist or failed — try Management API with service key
+      try {
+        const colDef = col === 'duration' ? 'INTEGER DEFAULT 0' : 'TEXT'
+        const response = await fetch(managementUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${serviceKey}`,
+          },
+          body: JSON.stringify({ query: `ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS ${col} ${colDef};` }),
+        })
+        if (response.ok) {
+          result[col as keyof typeof result] = true
+          knownMissingColumns.delete(col)
+        }
+      } catch {
+        // Management API also failed — will need manual migration
+      }
+    }
+  }
+
+  return result
 }
 
 // GET conversations list or messages in a conversation
@@ -79,17 +144,48 @@ export async function GET(req: NextRequest) {
         ])
       }
 
+      // Build select string based on which columns exist
+      const hasDuration = await checkColumnExists('duration')
+      const hasMediaUrl = await checkColumnExists('media_url')
+      const selectCols = hasDuration && hasMediaUrl
+        ? '*'
+        : `id, conversation_id, sender_id, message_type, content, is_deleted, is_edited, reply_to, created_at, updated_at${hasMediaUrl ? ', media_url' : ''}${hasDuration ? ', duration' : ''}`
+
       // Fetch messages in this conversation
       const { data: messages, error: msgError } = await supabase
         .from('messages')
-        .select('*')
+        .select(selectCols)
         .eq('conversation_id', convoId)
         .eq('is_deleted', false)
         .order('created_at', { ascending: true })
 
       if (msgError) {
         console.error('Fetch messages error:', msgError)
-        return NextResponse.json({ messages: [], conversationId: convoId })
+        // Fallback: try selecting only core columns
+        const { data: fallbackMessages, error: fbError } = await supabase
+          .from('messages')
+          .select('id, conversation_id, sender_id, message_type, content, created_at')
+          .eq('conversation_id', convoId)
+          .order('created_at', { ascending: true })
+
+        if (fbError || !fallbackMessages) {
+          return NextResponse.json({ messages: [], conversationId: convoId })
+        }
+        return NextResponse.json({
+          messages: fallbackMessages.map(m => ({
+            id: m.id,
+            sender_id: m.sender_id,
+            receiver_id: otherUserId,
+            message: m.content,
+            seen: true,
+            created_at: m.created_at,
+            sender: null,
+            message_type: m.message_type || 'text',
+            media_url: null,
+            duration: null,
+          })),
+          conversationId: convoId,
+        })
       }
 
       // Get the other user's last_read_at to determine seen status
@@ -181,7 +277,7 @@ export async function GET(req: NextRequest) {
     // Get last message for each conversation
     const { data: lastMessages } = await supabase
       .from('messages')
-      .select('conversation_id, content, sender_id, created_at, is_deleted')
+      .select('conversation_id, content, sender_id, created_at, is_deleted, message_type')
       .in('conversation_id', convoIds)
       .order('created_at', { ascending: false })
 
@@ -210,6 +306,7 @@ export async function GET(req: NextRequest) {
           created_at: lastMsg.created_at,
           sender_id: lastMsg.sender_id,
           seen: true,
+          message_type: lastMsg.message_type || null,
         } : null,
         unreadCount,
       }
@@ -232,8 +329,8 @@ export async function GET(req: NextRequest) {
 // POST send message
 export async function POST(req: NextRequest) {
   try {
-    // Run migration check
-    await ensureMessageTypesMigration()
+    // Try to add missing columns on first call
+    await addMissingMessageColumns()
 
     const supabase = createClient(supabaseUrl, serviceKey)
     const { sender_id, receiver_id, message, message_type, media_url, duration } = await req.json()
@@ -282,26 +379,59 @@ export async function POST(req: NextRequest) {
       ])
     }
 
-    // Build insert data
+    // Build insert data — only include columns that exist
     const insertData: Record<string, unknown> = {
       conversation_id: convoId,
       sender_id,
       message_type: msgType,
       content: message,
     }
-    if (media_url) insertData.media_url = media_url
-    if (duration != null) insertData.duration = duration
+
+    const hasMediaUrl = await checkColumnExists('media_url')
+    const hasDuration = await checkColumnExists('duration')
+
+    if (media_url && hasMediaUrl) insertData.media_url = media_url
+    if (duration != null && hasDuration) insertData.duration = duration
 
     // Insert message
-    const { data: msg, error } = await supabase
+    let { data: msg, error } = await supabase
       .from('messages')
       .insert(insertData)
       .select('*')
       .single()
 
-    if (error) {
+    // If insert fails due to missing column, retry without the problematic columns
+    if (error && error.message && (
+      error.message.includes('Could not find') && error.message.includes('column') ||
+      error.message.includes('column') && error.message.includes('does not exist')
+    )) {
+      // Extract column name from error message
+      const missingCol = error.message.match(/['"](\w+)['"]/)?.[1] ||
+                          error.message.match(/column "(\w+)"/)?.[1]
+      if (missingCol) {
+        console.warn(`Column "${missingCol}" missing from messages table, retrying without it`)
+        knownMissingColumns.add(missingCol)
+        delete insertData[missingCol]
+
+        // Retry insert
+        const retry = await supabase
+          .from('messages')
+          .insert(insertData)
+          .select('*')
+          .single()
+
+        if (retry.error) {
+          console.error('Insert message retry error:', retry.error)
+          return NextResponse.json({ error: retry.error.message }, { status: 400 })
+        }
+        msg = retry.data
+        error = null
+      }
+    }
+
+    if (error || !msg) {
       console.error('Insert message error:', error)
-      return NextResponse.json({ error: error.message }, { status: 400 })
+      return NextResponse.json({ error: error?.message || 'Failed to insert message' }, { status: 400 })
     }
 
     // Update conversation last_message_at
@@ -337,13 +467,13 @@ export async function POST(req: NextRequest) {
       created_at: msg.created_at,
       sender: senderProfile || null,
       message_type: msg.message_type || 'text',
-      media_url: msg.media_url || null,
-      duration: msg.duration || null,
+      media_url: msg.media_url || media_url || null,
+      duration: msg.duration ?? duration ?? null,
     }
 
-    // Create notification
+    // Create notification (with 24-hour dedup per sender)
     try {
-      await supabase.from('notifications').insert({
+      await createNotification({
         user_id: receiver_id,
         type: 'message',
         reference_id: msg.id,

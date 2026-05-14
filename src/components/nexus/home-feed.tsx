@@ -36,8 +36,9 @@ function truncateTitle(title: string, maxLen = 25): string {
   if (!title) return 'Music'
   // Remove YouTube suffixes like "- Official Music Video", "(Official)", etc.
   let cleaned = title
-    .replace(/\s*[\(\[](official|music video|lyric|audio|hd|4k)[\)\]]/gi, '')
-    .replace(/\s*[-|–]\s*(official|music video|lyric video|audio).*$/gi, '')
+    .replace(/\s*[\(\[](official|music video|lyric|audio|hd|4k|slowed|reverb|remix|cover|full song)[\)\]]/gi, '')
+    .replace(/\s*[-|–]\s*(official|music video|lyric video|audio|full song).*$/gi, '')
+    .replace(/\s*[\(\[](slowed\s*\+\s*reverb|reverb|slowed)[\)\]]/gi, '')
     .trim()
   if (cleaned.length > maxLen) {
     cleaned = cleaned.substring(0, maxLen).trim() + '...'

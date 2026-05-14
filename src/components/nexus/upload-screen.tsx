@@ -255,6 +255,8 @@ export function UploadScreen() {
         body.music_artist = selectedMusic?.channel || null
         body.music_url = selectedMusic ? `https://www.youtube.com/watch?v=${selectedMusic.id}` : null
         body.music_thumbnail = selectedMusic?.thumbnail || null
+        // Cap story duration at 30 seconds (like Instagram/WhatsApp)
+        if (body.duration) body.duration = Math.min(body.duration, 30)
       } else {
         // Post mode - include music fields
         if (selectedMusic) {
@@ -588,8 +590,8 @@ export function UploadScreen() {
                     <div className="flex-1 text-left">
                       {selectedMusic ? (
                         <>
-                          <p className="text-sm font-medium truncate">{selectedMusic.title}</p>
-                          <p className="text-xs text-neutral-400 truncate">{selectedMusic.channel}</p>
+                          <p className="text-sm font-medium truncate max-w-[180px]">{selectedMusic.title}</p>
+                          <p className="text-xs text-neutral-400 truncate max-w-[180px]">{selectedMusic.channel}</p>
                         </>
                       ) : (
                         <>
@@ -714,8 +716,8 @@ export function UploadScreen() {
                     <div className="flex-1 text-left">
                       {selectedMusic ? (
                         <>
-                          <p className="text-sm font-medium truncate">{selectedMusic.title}</p>
-                          <p className="text-xs text-neutral-400 truncate">{selectedMusic.channel}</p>
+                          <p className="text-sm font-medium truncate max-w-[180px]">{selectedMusic.title}</p>
+                          <p className="text-xs text-neutral-400 truncate max-w-[180px]">{selectedMusic.channel}</p>
                         </>
                       ) : (
                         <>

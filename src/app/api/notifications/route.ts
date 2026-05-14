@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { createNotification } from '@/lib/create-notification'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -71,6 +72,42 @@ export async function GET(req: NextRequest) {
   } catch (error) {
     console.error('Get notifications error:', error)
     return NextResponse.json({ error: 'Failed to fetch notifications' }, { status: 500 })
+  }
+}
+
+// POST create notification (with 24-hour dedup)
+export async function POST(req: NextRequest) {
+  try {
+    const { user_id, actor_id, type, reference_id } = await req.json()
+
+    if (!user_id || !actor_id || !type) {
+      return NextResponse.json(
+        { error: 'user_id, actor_id, and type are required' },
+        { status: 400 }
+      )
+    }
+
+    const validTypes = ['like', 'comment', 'follow', 'message']
+    if (!validTypes.includes(type)) {
+      return NextResponse.json(
+        { error: `type must be one of: ${validTypes.join(', ')}` },
+        { status: 400 }
+      )
+    }
+
+    const result = await createNotification({ user_id, actor_id, type, reference_id: reference_id ?? null })
+
+    if (!result) {
+      return NextResponse.json(
+        { error: 'Failed to create notification' },
+        { status: 400 }
+      )
+    }
+
+    return NextResponse.json({ notification: result })
+  } catch (error) {
+    console.error('Create notification error:', error)
+    return NextResponse.json({ error: 'Failed to create notification' }, { status: 500 })
   }
 }
 

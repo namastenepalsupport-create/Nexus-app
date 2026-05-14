@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { createNotification } from '@/lib/create-notification'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -99,31 +100,13 @@ export async function POST(req: NextRequest) {
           .eq('id', following_id)
       }
 
-      // Create or update follow notification (upsert to prevent duplicates)
-      // Check if a follow notification from this actor already exists
-      const { data: existingNotif } = await supabase
-        .from('notifications')
-        .select('id')
-        .eq('user_id', following_id)
-        .eq('actor_id', follower_id)
-        .eq('type', 'follow')
-        .maybeSingle()
-
-      if (existingNotif) {
-        // Update existing notification to re-notify and reset read status
-        await supabase
-          .from('notifications')
-          .update({ read: false, created_at: new Date().toISOString() })
-          .eq('id', existingNotif.id)
-      } else {
-        // Create new follow notification
-        await supabase.from('notifications').insert({
-          user_id: following_id,
-          type: 'follow',
-          reference_id: null,
-          actor_id: follower_id,
-        })
-      }
+      // Create follow notification (with 24-hour dedup)
+      await createNotification({
+        user_id: following_id,
+        type: 'follow',
+        reference_id: null,
+        actor_id: follower_id,
+      })
 
       return NextResponse.json({ following: true })
     }

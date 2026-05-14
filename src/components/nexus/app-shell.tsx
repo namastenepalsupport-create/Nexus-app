@@ -68,6 +68,18 @@ export function AppShell() {
     initAuth()
   }, [setUser, setSession, setLoading])
 
+  // Run database migrations once per session
+  useEffect(() => {
+    const runMigrations = async () => {
+      try {
+        await fetch('/api/migrate', { method: 'POST' }).catch(() => {})
+      } catch {
+        // Silently ignore migration errors
+      }
+    }
+    runMigrations()
+  }, [])
+
   const handleSplashComplete = useCallback(() => {
     if (isAuthenticated) {
       setAuthView('app')

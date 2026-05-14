@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { createNotification } from '@/lib/create-notification'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -66,7 +67,7 @@ export async function POST(req: NextRequest) {
       .single()
 
     if (post && post.user_id !== user_id) {
-      await supabase.from('notifications').insert({
+      await createNotification({
         user_id: post.user_id,
         type: 'comment',
         reference_id: post_id,

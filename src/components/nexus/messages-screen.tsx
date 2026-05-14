@@ -10,7 +10,7 @@ import { useCall } from '@/context/call-context'
 interface Conversation {
   conversation_id?: string
   user: { id: string; username: string; profile_image: string | null }
-  lastMessage: { message: string; created_at: string; sender_id: string; seen: boolean } | null
+  lastMessage: { message: string; created_at: string; sender_id: string; seen: boolean; message_type?: string | null } | null
   unreadCount: number
 }
 
@@ -57,7 +57,7 @@ function ReadReceipt({ seen, isOwn }: { seen: boolean; isOwn: boolean }) {
 // ─── Voice Message Bubble ──────────────────────────────────────
 function VoiceMessageBubble({
   mediaUrl,
-  duration,
+  duration: initialDuration,
   isOwn,
 }: {
   mediaUrl: string
@@ -67,6 +67,7 @@ function VoiceMessageBubble({
   const [isPlaying, setIsPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [hasPlayed, setHasPlayed] = useState(false)
+  const [duration, setDuration] = useState(initialDuration)
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const animFrameRef = useRef<number>(0)
 
@@ -115,6 +116,12 @@ function VoiceMessageBubble({
       audioRef.current.onerror = () => {
         setIsPlaying(false)
       }
+      // Get duration from audio metadata if we don't have it
+      audioRef.current.onloadedmetadata = () => {
+        if (audioRef.current && audioRef.current.duration && audioRef.current.duration !== Infinity) {
+          setDuration(Math.floor(audioRef.current.duration))
+        }
+      }
     }
 
     if (isPlaying) {
@@ -132,7 +139,8 @@ function VoiceMessageBubble({
     }
   }
 
-  const progress = duration > 0 ? currentTime / duration : 0
+  const effectiveDuration = duration > 0 ? duration : 1
+  const progress = currentTime / effectiveDuration
 
   return (
     <div className="flex items-center gap-2.5 min-w-[180px]">
@@ -182,7 +190,7 @@ function VoiceMessageBubble({
       <span className={`text-[11px] font-medium flex-shrink-0 tabular-nums ${
         isOwn ? 'text-white/60' : 'text-neutral-400'
       }`}>
-        {isPlaying ? formatDuration(currentTime) : formatDuration(duration)}
+        {isPlaying ? formatDuration(currentTime) : formatDuration(effectiveDuration)}
       </span>
     </div>
   )
@@ -961,7 +969,10 @@ export function MessagesScreen() {
                 </div>
                 {conv.lastMessage && (
                   <p className={`text-xs truncate mt-0.5 ${conv.unreadCount > 0 ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>
-                    {conv.lastMessage.sender_id === user?.id && 'You: '}{conv.lastMessage.message}
+                    {conv.lastMessage.message_type === 'story_reply'
+                      ? (conv.lastMessage.sender_id === user?.id ? 'You replied to a story' : 'Replied to your story')
+                      : <>{conv.lastMessage.sender_id === user?.id && 'You: '}{conv.lastMessage.message}</>
+                    }
                   </p>
                 )}
               </div>

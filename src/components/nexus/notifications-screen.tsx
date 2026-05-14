@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useAuthStore } from '@/stores/auth-store'
 import { useAppStore } from '@/stores/app-store'
@@ -81,20 +81,7 @@ export function NotificationsScreen() {
   const { navigateTo } = useAppStore()
   const [notifications, setNotifications] = useState<Notification[]>([])
   const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    if (user) fetchNotifications()
-  }, [user])
-
-  // Auto-mark all as read after viewing (1.5s delay)
-  useEffect(() => {
-    if (!loading && notifications.some(n => !n.read)) {
-      const timer = setTimeout(() => {
-        handleMarkRead()
-      }, 1500)
-      return () => clearTimeout(timer)
-    }
-  }, [loading, notifications])
+  const hasAutoMarked = useRef(false)
 
   const fetchNotifications = useCallback(async () => {
     if (!user) return
@@ -109,7 +96,15 @@ export function NotificationsScreen() {
     }
   }, [user])
 
-  const handleMarkRead = async (notifId?: string) => {
+  // Fetch notifications on mount / when user changes
+  useEffect(() => {
+    if (user) {
+      hasAutoMarked.current = false
+      fetchNotifications()
+    }
+  }, [user, fetchNotifications])
+
+  const handleMarkRead = useCallback(async (notifId?: string) => {
     if (!user) return
     try {
       await fetch('/api/notifications', {
@@ -129,7 +124,18 @@ export function NotificationsScreen() {
     } catch (err) {
       console.error('Mark read error:', err)
     }
-  }
+  }, [user])
+
+  // Auto-mark all as read after viewing (1.5s delay, once per visit)
+  useEffect(() => {
+    if (!loading && !hasAutoMarked.current && notifications.some(n => !n.read)) {
+      const timer = setTimeout(() => {
+        hasAutoMarked.current = true
+        handleMarkRead()
+      }, 1500)
+      return () => clearTimeout(timer)
+    }
+  }, [loading, notifications, handleMarkRead])
 
   const handleNotificationClick = (notif: Notification) => {
     if (!notif.read) handleMarkRead(notif.id)

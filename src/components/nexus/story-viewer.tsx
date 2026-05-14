@@ -16,8 +16,9 @@ const REACTION_EMOJIS = ['❤️', '😂', '😮', '😢', '👏', '🔥', '💕
 function truncateTitle(title: string, maxLen = 25): string {
   if (!title) return 'Music'
   let cleaned = title
-    .replace(/\s*[\(\[](official|music video|lyric|audio|hd|4k)[\)\]]/gi, '')
-    .replace(/\s*[-|–]\s*(official|music video|lyric video|audio).*$/gi, '')
+    .replace(/\s*[\(\[](official|music video|lyric|audio|hd|4k|slowed|reverb|remix|cover|full song)[\)\]]/gi, '')
+    .replace(/\s*[-|–]\s*(official|music video|lyric video|audio|full song).*$/gi, '')
+    .replace(/\s*[\(\[](slowed\s*\+\s*reverb|reverb|slowed)[\)\]]/gi, '')
     .trim()
   if (cleaned.length > maxLen) {
     cleaned = cleaned.substring(0, maxLen).trim() + '...'
@@ -226,6 +227,31 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
     lastTapRef.current = now
   }
 
+  // Send a story reply as a chat message
+  const handleStoryReply = async () => {
+    if (!replyText.trim() || !user || !currentStory) return
+    const replyMessage = replyText.trim()
+    setReplyText('')
+    setReplySent(true)
+    setTimeout(() => setReplySent(false), 2000)
+
+    try {
+      await fetch('/api/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sender_id: user.id,
+          receiver_id: currentStory.user_id,
+          message: replyMessage,
+          message_type: 'story_reply',
+          reference_id: currentStory.id,
+        }),
+      })
+    } catch (err) {
+      console.error('Story reply error:', err)
+    }
+  }
+
   if (!currentStory || !currentGroup) return null
 
   const isOwnStory = user?.id === currentGroup.user.id
@@ -303,7 +329,7 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
 
       {/* Story Content */}
       <div
-        className="flex-1 relative"
+        className="flex-1 relative bg-black"
         onClick={(e) => { handleClick(e); handleDoubleTap(); }}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
@@ -315,7 +341,7 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
           <img
             src={currentStory.media_url}
             alt=""
-            className="w-full h-full object-contain bg-neutral-950"
+            className="w-full h-full object-contain bg-black"
           />
         )}
 
@@ -327,7 +353,7 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
             playsInline
             loop
             muted={!audioEnabled}
-            className="w-full h-full object-contain"
+            className="w-full h-full object-contain bg-black"
           />
         )}
 
@@ -454,7 +480,7 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
       {/* Reaction bar */}
       <div className="absolute bottom-4 left-0 right-0 z-30 px-4 pb-6">
         {user && !isOwnStory && (
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 relative">
             <button
               onClick={() => setShowReactions(!showReactions)}
               className="w-10 h-10 rounded-full bg-white/10 backdrop-blur-sm flex items-center justify-center hover:bg-white/20 transition-colors"
@@ -465,41 +491,46 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
               type="text"
               value={replyText}
               onChange={e => setReplyText(e.target.value)}
-              onKeyDown={async (e) => {
+              onKeyDown={(e) => {
                 if (e.key === 'Enter' && replyText.trim() && user && currentStory) {
                   e.preventDefault()
-                  try {
-                    await fetch('/api/messages', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        sender_id: user.id,
-                        receiver_id: currentStory.user_id,
-                        message: replyText.trim(),
-                        message_type: 'story_reply',
-                        reference_id: currentStory.id,
-                      }),
-                    })
-                    setReplyText('')
-                    setReplySent(true)
-                    setTimeout(() => setReplySent(false), 2000)
-                  } catch (err) {
-                    console.error('Story reply error:', err)
-                  }
+                  handleStoryReply()
                 }
               }}
               placeholder={`Reply to ${currentGroup.user.username}...`}
               className="flex-1 px-4 py-2.5 bg-white/10 backdrop-blur-sm rounded-full text-white text-sm placeholder:text-white/40 outline-none border border-white/10 focus:border-white/30"
             />
-            {replySent && (
-              <span className="text-white/60 text-xs absolute -top-5 left-1/2 -translate-x-1/2">Sent</span>
+            {/* Send / Heart button */}
+            {replyText.trim() ? (
+              <button
+                onClick={handleStoryReply}
+                className="w-10 h-10 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center hover:bg-white/30 transition-colors"
+              >
+                <svg className="w-5 h-5 text-white" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
+                </svg>
+              </button>
+            ) : (
+              <button
+                onClick={() => sendReaction('❤️')}
+                className="w-10 h-10 rounded-full bg-white/10 backdrop-blur-sm flex items-center justify-center hover:bg-white/20 transition-colors"
+              >
+                <span className="text-xl">❤️</span>
+              </button>
             )}
-            <button
-              onClick={() => sendReaction('❤️')}
-              className="w-10 h-10 rounded-full bg-white/10 backdrop-blur-sm flex items-center justify-center hover:bg-white/20 transition-colors"
-            >
-              <span className="text-xl">❤️</span>
-            </button>
+            {/* Sent confirmation toast */}
+            <AnimatePresence>
+              {replySent && (
+                <motion.div
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  className="absolute -top-8 left-1/2 -translate-x-1/2 px-3 py-1 bg-white/20 backdrop-blur-md rounded-full"
+                >
+                  <span className="text-white/80 text-xs font-medium">Sent</span>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         )}
 

@@ -149,7 +149,7 @@ export function StoryCreateScreen() {
           music_artist: selectedMusic?.channel || null,
           music_url: selectedMusic ? `https://www.youtube.com/watch?v=${selectedMusic.id}` : null,
           music_thumbnail: selectedMusic?.thumbnail || null,
-          duration: mediaType === 'video' ? videoDuration : 5,
+          duration: Math.min(mediaType === 'video' ? videoDuration : 5, 30),
         }),
       })
 
@@ -257,7 +257,7 @@ export function StoryCreateScreen() {
                             />
                           ))}
                         </div>
-                        <span className="text-white text-[10px] font-medium truncate">{selectedMusic.title}</span>
+                        <span className="text-white text-[10px] font-medium truncate max-w-[180px]">{selectedMusic.title}</span>
                       </div>
                     </div>
                   )}
@@ -340,8 +340,8 @@ export function StoryCreateScreen() {
                   <div className="flex-1 text-left">
                     {selectedMusic ? (
                       <>
-                        <p className="text-sm font-medium truncate">{selectedMusic.title}</p>
-                        <p className="text-xs text-neutral-400 truncate">{selectedMusic.channel}</p>
+                        <p className="text-sm font-medium truncate max-w-[180px]">{selectedMusic.title}</p>
+                        <p className="text-xs text-neutral-400 truncate max-w-[180px]">{selectedMusic.channel}</p>
                       </>
                     ) : (
                       <>
