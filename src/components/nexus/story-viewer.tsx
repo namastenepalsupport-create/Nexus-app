@@ -4,6 +4,16 @@ import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { StoryGroup, StoryReaction } from '@/types'
 import { useAuthStore } from '@/stores/auth-store'
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogAction,
+  AlertDialogCancel,
+} from '@/components/ui/alert-dialog'
 
 interface StoryViewerProps {
   storyGroups: StoryGroup[]
@@ -12,6 +22,12 @@ interface StoryViewerProps {
 }
 
 const REACTION_EMOJIS = ['❤️', '😂', '😮', '😢', '👏', '🔥', '💕', '🎉']
+const PRIVACY_OPTIONS = [
+  { value: 'everyone', label: 'Everyone' },
+  { value: 'friends', label: 'Friends' },
+  { value: 'only_me', label: 'Only Me' },
+] as const
+type PrivacyValue = typeof PRIVACY_OPTIONS[number]['value']
 
 function truncateTitle(title: string, maxLen = 25): string {
   if (!title) return 'Music'
@@ -31,7 +47,6 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
   const [groupIndex, setGroupIndex] = useState(initialGroupIndex)
   const [storyIndex, setStoryIndex] = useState(0)
   const [progress, setProgress] = useState(0)
-  const [isPaused, setIsPaused] = useState(false)
   const [showReactions, setShowReactions] = useState(false)
   const [reactions, setReactions] = useState<StoryReaction[]>([])
   const [reactionSent, setReactionSent] = useState<string | null>(null)
@@ -39,12 +54,17 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
   const [audioEnabled, setAudioEnabled] = useState(true)
   const [replyText, setReplyText] = useState('')
   const [replySent, setReplySent] = useState(false)
+  const [showMenu, setShowMenu] = useState(false)
+  const [showPrivacySub, setShowPrivacySub] = useState(false)
+  const [storyPrivacy, setStoryPrivacy] = useState<PrivacyValue>('everyone')
+  const [showDeleteDialog, setShowDeleteDialog] = useState(false)
+  const [deleteToast, setDeleteToast] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const timerRef = useRef<NodeJS.Timeout | null>(null)
   const touchStartX = useRef<number>(0)
   const touchStartY = useRef<number>(0)
-  const touchStartTime = useRef<number>(0)
+  const menuRef = useRef<HTMLDivElement>(null)
 
   const currentGroup = storyGroups[groupIndex]
   const currentStory = currentGroup?.stories[storyIndex]
@@ -100,9 +120,9 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
     }
   }, [storyIndex, groupIndex, storyGroups])
 
-  // Progress timer
+  // Progress timer - always runs, no pause
   useEffect(() => {
-    if (!currentStory || isPaused) return
+    if (!currentStory) return
 
     const duration = (currentStory.duration || 5) * 1000
     const interval = 50
@@ -119,7 +139,7 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
     return () => {
       if (timerRef.current) clearInterval(timerRef.current)
     }
-  }, [currentStory, isPaused, groupIndex, storyIndex, goNext])
+  }, [currentStory, groupIndex, storyIndex, goNext])
 
   // Extract YouTube video ID from music_url
   const getYouTubeId = useCallback((url: string | null) => {
@@ -131,61 +151,29 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
   const musicVideoId = getYouTubeId(currentStory?.music_url || null)
   const hasMusic = !!(currentStory?.music_title || currentStory?.music_url || musicVideoId)
 
-  // Play music for current story via YouTube iframe
-  useEffect(() => {
-    // No cleanup needed since iframe is conditionally rendered
-    // When currentStory changes, the iframe src changes automatically
-  }, [currentStory, audioEnabled])
-
   // Video auto-play
   useEffect(() => {
     if (currentStory?.media_type === 'video' && videoRef.current) {
       videoRef.current.currentTime = 0
-      if (!isPaused) {
-        videoRef.current.play().catch(() => {})
-      }
+      videoRef.current.play().catch(() => {})
     }
-  }, [currentStory, isPaused])
+  }, [currentStory])
 
-  // Touch handling for swipe
+  // Touch handling for swipe (left/right only, no swipe-down-to-close)
   const handleTouchStart = (e: React.TouchEvent) => {
     touchStartX.current = e.touches[0].clientX
     touchStartY.current = e.touches[0].clientY
-    touchStartTime.current = Date.now()
-    setIsPaused(true)
   }
 
   const handleTouchEnd = (e: React.TouchEvent) => {
-    setIsPaused(false)
     const deltaX = e.changedTouches[0].clientX - touchStartX.current
     const deltaY = e.changedTouches[0].clientY - touchStartY.current
-    const deltaTime = Date.now() - touchStartTime.current
 
+    // Only handle horizontal swipes for next/prev
     if (Math.abs(deltaX) > Math.abs(deltaY)) {
       if (deltaX > 50) goPrev()
       else if (deltaX < -50) goNext()
-    } else if (deltaY > 80 && deltaTime < 300) {
-      onClose()
     }
-  }
-
-  // Handle click for next/prev
-  const handleClick = (e: React.MouseEvent) => {
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-    const x = e.clientX - rect.left
-    const width = rect.width
-
-    if (x < width * 0.3) goPrev()
-    else goNext()
-  }
-
-  // Long press to pause
-  const handlePointerDown = () => {
-    setIsPaused(true)
-  }
-
-  const handlePointerUp = () => {
-    setIsPaused(false)
   }
 
   // Send reaction
@@ -252,6 +240,55 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
     }
   }
 
+  // Delete story handler
+  const handleDeleteStory = async () => {
+    if (!user || !currentStory) return
+    setShowDeleteDialog(false)
+    setShowMenu(false)
+
+    try {
+      const res = await fetch('/api/stories', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ story_id: currentStory.id, user_id: user.id }),
+      })
+
+      if (res.ok) {
+        // Show toast
+        setDeleteToast(true)
+        setTimeout(() => setDeleteToast(false), 2000)
+
+        // Navigate to next or close
+        if (storyIndex < currentGroup.stories.length - 1) {
+          // Remove the deleted story from the local list by advancing
+          setStoryIndex(prev => prev)
+          // We need to re-render without the deleted story — simplest is goNext
+          goNext()
+        } else if (groupIndex < storyGroups.length - 1) {
+          setGroupIndex(prev => prev + 1)
+          setStoryIndex(0)
+        } else {
+          onClose()
+        }
+      }
+    } catch (err) {
+      console.error('Delete story error:', err)
+    }
+  }
+
+  // Close menu when clicking outside
+  useEffect(() => {
+    if (!showMenu) return
+    const handleClickOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setShowMenu(false)
+        setShowPrivacySub(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [showMenu])
+
   if (!currentStory || !currentGroup) return null
 
   const isOwnStory = user?.id === currentGroup.user.id
@@ -272,7 +309,7 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
               className="h-full bg-white rounded-full"
               style={{
                 width: i < storyIndex ? '100%' : i === storyIndex ? `${progress}%` : '0%',
-                transition: isPaused ? 'none' : 'width 50ms linear',
+                transition: 'width 50ms linear',
               }}
             />
           </div>
@@ -316,6 +353,102 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
               )}
             </button>
           )}
+          {/* 3-dot menu */}
+          <div className="relative" ref={menuRef}>
+            <button
+              onClick={(e) => { e.stopPropagation(); setShowMenu(!showMenu); setShowPrivacySub(false) }}
+              className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/10 transition-colors"
+            >
+              <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 24 24">
+                <circle cx="12" cy="5" r="2" />
+                <circle cx="12" cy="12" r="2" />
+                <circle cx="12" cy="19" r="2" />
+              </svg>
+            </button>
+            <AnimatePresence>
+              {showMenu && (
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.95, y: -4 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.95, y: -4 }}
+                  transition={{ duration: 0.15 }}
+                  className="absolute right-0 top-10 z-50 min-w-[180px] bg-neutral-900/95 backdrop-blur-xl rounded-xl border border-white/10 overflow-hidden shadow-xl"
+                >
+                  {isOwnStory ? (
+                    <>
+                      {/* Delete Story */}
+                      <button
+                        onClick={(e) => { e.stopPropagation(); setShowDeleteDialog(true); setShowMenu(false) }}
+                        className="w-full flex items-center gap-3 px-4 py-3 text-sm text-red-400 hover:bg-white/10 transition-colors"
+                      >
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
+                        </svg>
+                        Delete Story
+                      </button>
+                      {/* Privacy */}
+                      <div className="relative">
+                        <button
+                          onClick={(e) => { e.stopPropagation(); setShowPrivacySub(!showPrivacySub) }}
+                          className="w-full flex items-center gap-3 px-4 py-3 text-sm text-white/90 hover:bg-white/10 transition-colors"
+                        >
+                          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
+                          </svg>
+                          <span className="flex-1 text-left">Privacy</span>
+                          <span className="text-white/40 text-xs">{PRIVACY_OPTIONS.find(o => o.value === storyPrivacy)?.label}</span>
+                          <svg className="w-3 h-3 text-white/40" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                          </svg>
+                        </button>
+                        {/* Privacy sub-menu */}
+                        <AnimatePresence>
+                          {showPrivacySub && (
+                            <motion.div
+                              initial={{ opacity: 0, height: 0 }}
+                              animate={{ opacity: 1, height: 'auto' }}
+                              exit={{ opacity: 0, height: 0 }}
+                              transition={{ duration: 0.15 }}
+                              className="overflow-hidden"
+                            >
+                              {PRIVACY_OPTIONS.map(opt => (
+                                <button
+                                  key={opt.value}
+                                  onClick={(e) => { e.stopPropagation(); setStoryPrivacy(opt.value); setShowPrivacySub(false); setShowMenu(false) }}
+                                  className={`w-full flex items-center gap-3 pl-10 pr-4 py-2.5 text-sm transition-colors ${
+                                    storyPrivacy === opt.value ? 'text-blue-400 bg-white/5' : 'text-white/70 hover:bg-white/10'
+                                  }`}
+                                >
+                                  {storyPrivacy === opt.value && (
+                                    <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24">
+                                      <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z" />
+                                    </svg>
+                                  )}
+                                  <span className={storyPrivacy === opt.value ? '' : 'ml-[22px]'}>{opt.label}</span>
+                                </button>
+                              ))}
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </div>
+                    </>
+                  ) : (
+                    /* Report (for other users' stories) */
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setShowMenu(false) }}
+                      className="w-full flex items-center gap-3 px-4 py-3 text-sm text-white/90 hover:bg-white/10 transition-colors"
+                    >
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M3 3v1.5M3 21v-6m0 0l2.77-.693a9 9 0 016.208.682l.108.054a9 9 0 006.086.71l3.114-.732a48.524 48.524 0 01-.005-10.499l-3.11.732a9 9 0 01-6.085-.711l-.108-.054a9 9 0 00-6.208-.682L3 4.5M3 15V4.5" />
+                      </svg>
+                      Report
+                    </button>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+          {/* Close button */}
           <button
             onClick={onClose}
             className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/10 transition-colors"
@@ -330,11 +463,9 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
       {/* Story Content */}
       <div
         className="flex-1 relative bg-black"
-        onClick={(e) => { handleClick(e); handleDoubleTap(); }}
+        onClick={handleDoubleTap}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
-        onPointerDown={handlePointerDown}
-        onPointerUp={handlePointerUp}
       >
         {/* Image Story */}
         {currentStory.media_type === 'image' && (
@@ -356,25 +487,6 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
             className="w-full h-full object-contain bg-black"
           />
         )}
-
-        {/* Pause indicator */}
-        <AnimatePresence>
-          {isPaused && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="absolute inset-0 flex items-center justify-center pointer-events-none"
-            >
-              <div className="w-16 h-16 rounded-full bg-black/30 flex items-center justify-center backdrop-blur-sm">
-                <svg className="w-8 h-8 text-white" fill="currentColor" viewBox="0 0 24 24">
-                  <rect x="6" y="5" width="4" height="14" rx="1" />
-                  <rect x="14" y="5" width="4" height="14" rx="1" />
-                </svg>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
 
         {/* Reaction animation */}
         <AnimatePresence>
@@ -477,13 +589,13 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
         )}
       </div>
 
-      {/* Reaction bar */}
-      <div className="absolute bottom-4 left-0 right-0 z-30 px-4 pb-6">
+      {/* Reaction bar - fixed bottom with safe area */}
+      <div className="absolute bottom-0 left-0 right-0 z-30 px-4" style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 16px), 16px)' }}>
         {user && !isOwnStory && (
           <div className="flex items-center gap-3 relative">
             <button
               onClick={() => setShowReactions(!showReactions)}
-              className="w-10 h-10 rounded-full bg-white/10 backdrop-blur-sm flex items-center justify-center hover:bg-white/20 transition-colors"
+              className="w-11 h-11 rounded-full bg-white/10 backdrop-blur-sm flex items-center justify-center hover:bg-white/20 transition-colors flex-shrink-0"
             >
               <span className="text-xl">😊</span>
             </button>
@@ -504,7 +616,7 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
             {replyText.trim() ? (
               <button
                 onClick={handleStoryReply}
-                className="w-10 h-10 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center hover:bg-white/30 transition-colors"
+                className="w-11 h-11 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center hover:bg-white/30 transition-colors flex-shrink-0"
               >
                 <svg className="w-5 h-5 text-white" viewBox="0 0 24 24" fill="currentColor">
                   <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
@@ -513,7 +625,7 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
             ) : (
               <button
                 onClick={() => sendReaction('❤️')}
-                className="w-10 h-10 rounded-full bg-white/10 backdrop-blur-sm flex items-center justify-center hover:bg-white/20 transition-colors"
+                className="w-11 h-11 rounded-full bg-white/10 backdrop-blur-sm flex items-center justify-center hover:bg-white/20 transition-colors flex-shrink-0"
               >
                 <span className="text-xl">❤️</span>
               </button>
@@ -556,14 +668,15 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
         )}
       </div>
 
-      {/* Reaction Picker */}
+      {/* Reaction Picker - positioned above reaction bar */}
       <AnimatePresence>
         {showReactions && (
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 20 }}
-            className="absolute bottom-20 left-4 right-4 z-40 bg-neutral-900/95 backdrop-blur-xl rounded-2xl p-3"
+            className="absolute left-4 right-4 z-40 bg-neutral-900/95 backdrop-blur-xl rounded-2xl p-3"
+            style={{ bottom: 'calc(max(env(safe-area-inset-bottom, 16px), 16px) + 60px)' }}
           >
             <div className="flex items-center justify-around">
               {REACTION_EMOJIS.map(emoji => (
@@ -581,8 +694,45 @@ export function StoryViewer({ storyGroups, initialGroupIndex, onClose }: StoryVi
         )}
       </AnimatePresence>
 
+      {/* Delete confirmation dialog */}
+      <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
+        <AlertDialogContent className="bg-neutral-900 border-white/10 text-white">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-white">Delete this story?</AlertDialogTitle>
+            <AlertDialogDescription className="text-white/60">
+              This action cannot be undone. The story will be permanently deleted.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="bg-transparent border-white/20 text-white hover:bg-white/10">
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDeleteStory}
+              className="bg-red-600 text-white hover:bg-red-700 border-none"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Delete toast */}
+      <AnimatePresence>
+        {deleteToast && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 20 }}
+            className="absolute bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 bg-neutral-800/95 backdrop-blur-md rounded-full border border-white/10"
+          >
+            <span className="text-white/90 text-sm font-medium">Story deleted</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Hidden YouTube iframe for music playback */}
-      {musicVideoId && audioEnabled && !isPaused && (
+      {musicVideoId && audioEnabled && (
         <iframe
           ref={iframeRef}
           key={`${currentStory?.id}-${musicVideoId}`}

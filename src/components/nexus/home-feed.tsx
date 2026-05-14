@@ -90,13 +90,30 @@ function CommentsDialog({ postId, onClose }: { postId: string; onClose: () => vo
   const [newComment, setNewComment] = useState('')
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
+  const [replyTo, setReplyTo] = useState<{ commentId: string; username: string } | null>(null)
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null)
+  const [editText, setEditText] = useState('')
+  const [contextMenu, setContextMenu] = useState<{ commentId: string; x: number; y: number } | null>(null)
+  const [repliesMap, setRepliesMap] = useState<Record<string, any[]>>({})
+  const [repliesLoaded, setRepliesLoaded] = useState<Record<string, boolean>>({})
+  const [repliesExpanded, setRepliesExpanded] = useState<Record<string, boolean>>({})
+  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [savingEdit, setSavingEdit] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     fetchComments()
   }, [postId])
 
-  const fetchComments = async () => {
+  // Close context menu on any click
+  useEffect(() => {
+    const handler = () => setContextMenu(null)
+    window.addEventListener('click', handler)
+    return () => window.removeEventListener('click', handler)
+  }, [])
+
+  const fetchComments = useCallback(async () => {
     setLoading(true)
     try {
       const res = await fetch(`/api/comments?postId=${postId}`)
@@ -107,27 +124,257 @@ function CommentsDialog({ postId, onClose }: { postId: string; onClose: () => vo
     } finally {
       setLoading(false)
     }
-  }
+  }, [postId])
+
+  const fetchReplies = useCallback(async (commentId: string) => {
+    if (repliesLoaded[commentId]) return
+    try {
+      const res = await fetch(`/api/comments?postId=${postId}&parent_id=${commentId}`)
+      const data = await res.json()
+      if (res.ok) {
+        setRepliesMap(prev => ({ ...prev, [commentId]: data.comments || [] }))
+        setRepliesLoaded(prev => ({ ...prev, [commentId]: true }))
+      }
+    } catch (err) {
+      console.error('Fetch replies error:', err)
+    }
+  }, [postId, repliesLoaded])
 
   const handleSubmit = async () => {
     if (!newComment.trim() || !user || submitting) return
     setSubmitting(true)
     try {
+      const body: Record<string, string> = { post_id: postId, user_id: user.id, comment_text: newComment.trim() }
+      if (replyTo) {
+        body.parent_id = replyTo.commentId
+      }
       const res = await fetch('/api/comments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ post_id: postId, user_id: user.id, comment_text: newComment.trim() }),
+        body: JSON.stringify(body),
       })
       const data = await res.json()
       if (res.ok) {
-        setComments(prev => [...prev, data.comment])
+        if (replyTo) {
+          // Add reply to repliesMap
+          setRepliesMap(prev => ({
+            ...prev,
+            [replyTo.commentId]: [...(prev[replyTo.commentId] || []), data.comment],
+          }))
+          // Update reply count in parent comment
+          setComments(prev => prev.map(c =>
+            c.id === replyTo.commentId
+              ? { ...c, reply_count: (c.reply_count || 0) + 1 }
+              : c
+          ))
+          // Make sure replies are shown
+          setRepliesLoaded(prev => ({ ...prev, [replyTo.commentId]: true }))
+          setRepliesExpanded(prev => ({ ...prev, [replyTo.commentId]: true }))
+        } else {
+          setComments(prev => [...prev, data.comment])
+        }
         setNewComment('')
+        setReplyTo(null)
       }
     } catch (err) {
       console.error('Submit comment error:', err)
     } finally {
       setSubmitting(false)
     }
+  }
+
+  const handleEdit = async (commentId: string) => {
+    if (!editText.trim() || !user || savingEdit) return
+    setSavingEdit(true)
+    try {
+      const res = await fetch('/api/comments', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ comment_id: commentId, user_id: user.id, comment_text: editText.trim() }),
+      })
+      const data = await res.json()
+      if (res.ok) {
+        // Update in top-level comments
+        setComments(prev => prev.map(c => c.id === commentId ? { ...c, comment_text: editText.trim() } : c))
+        // Update in replies
+        setRepliesMap(prev => {
+          const updated = { ...prev }
+          for (const parentId of Object.keys(updated)) {
+            updated[parentId] = updated[parentId].map(r => r.id === commentId ? { ...r, comment_text: editText.trim() } : r)
+          }
+          return updated
+        })
+        setEditingCommentId(null)
+        setEditText('')
+        setContextMenu(null)
+      }
+    } catch (err) {
+      console.error('Edit comment error:', err)
+    } finally {
+      setSavingEdit(false)
+    }
+  }
+
+  const handleDelete = async (commentId: string) => {
+    if (!user || deletingId) return
+    setDeletingId(commentId)
+    try {
+      const res = await fetch('/api/comments', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ comment_id: commentId, user_id: user.id }),
+      })
+      if (res.ok) {
+        // Remove from top-level comments
+        setComments(prev => prev.filter(c => c.id !== commentId))
+        // Remove from replies
+        setRepliesMap(prev => {
+          const updated = { ...prev }
+          for (const parentId of Object.keys(updated)) {
+            if (updated[parentId].some(r => r.id === commentId)) {
+              updated[parentId] = updated[parentId].filter(r => r.id !== commentId)
+              // Also decrement reply count on parent
+              setComments(prevComments => prevComments.map(c =>
+                c.id === parentId
+                  ? { ...c, reply_count: Math.max((c.reply_count || 1) - 1, 0) }
+                  : c
+              ))
+            }
+          }
+          return updated
+        })
+        setContextMenu(null)
+      }
+    } catch (err) {
+      console.error('Delete comment error:', err)
+    } finally {
+      setDeletingId(null)
+    }
+  }
+
+  // Long-press handlers for comment
+  const handleTouchStart = (comment: any, e: React.TouchEvent) => {
+    if (comment.user_id !== user?.id) return
+    longPressTimerRef.current = setTimeout(() => {
+      const touch = e.touches[0]
+      setContextMenu({ commentId: comment.id, x: touch.clientX, y: touch.clientY })
+    }, 500)
+  }
+
+  const handleTouchEnd = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current)
+      longPressTimerRef.current = null
+    }
+  }
+
+  const handleTouchMove = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current)
+      longPressTimerRef.current = null
+    }
+  }
+
+  const handleContextMenu = (comment: any, e: React.MouseEvent) => {
+    if (comment.user_id !== user?.id) return
+    e.preventDefault()
+    setContextMenu({ commentId: comment.id, x: e.clientX, y: e.clientY })
+  }
+
+  const startReply = (comment: any) => {
+    setReplyTo({ commentId: comment.id, username: comment.user?.username || 'user' })
+    inputRef.current?.focus()
+  }
+
+  const cancelReply = () => {
+    setReplyTo(null)
+  }
+
+  const startEdit = (comment: any) => {
+    setEditingCommentId(comment.id)
+    setEditText(comment.comment_text)
+    setContextMenu(null)
+  }
+
+  const cancelEdit = () => {
+    setEditingCommentId(null)
+    setEditText('')
+  }
+
+  // Render a single comment (used for both top-level and replies)
+  const renderComment = (comment: any, isReply = false) => {
+    const isEditing = editingCommentId === comment.id
+
+    return (
+      <div
+        key={comment.id}
+        onTouchStart={(e) => handleTouchStart(comment, e)}
+        onTouchEnd={handleTouchEnd}
+        onTouchMove={handleTouchMove}
+        onContextMenu={(e) => handleContextMenu(comment, e)}
+        className="flex gap-2"
+      >
+        <div className={`${isReply ? 'w-6 h-6' : 'w-8 h-8'} rounded-full bg-neutral-100 overflow-hidden flex-shrink-0`}>
+          {comment.user?.profile_image ? (
+            <img src={comment.user.profile_image} alt="" className="w-full h-full object-cover" />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center">
+              <span className={`${isReply ? 'text-[8px]' : 'text-[10px]'} text-neutral-500`}>
+                {comment.user?.username?.[0]?.toUpperCase()}
+              </span>
+            </div>
+          )}
+        </div>
+        <div className="flex-1 min-w-0">
+          <span className={`${isReply ? 'text-[11px]' : 'text-xs'} font-semibold`}>
+            {comment.user?.username}
+          </span>
+          {isEditing ? (
+            <div className="mt-1">
+              <input
+                value={editText}
+                onChange={e => setEditText(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') handleEdit(comment.id)
+                  if (e.key === 'Escape') cancelEdit()
+                }}
+                className="w-full text-sm outline-none border-b border-black bg-transparent pb-1"
+                autoFocus
+              />
+              <div className="flex gap-2 mt-1.5">
+                <button
+                  onClick={() => handleEdit(comment.id)}
+                  disabled={!editText.trim() || savingEdit}
+                  className="text-xs font-semibold text-black disabled:opacity-30"
+                >
+                  {savingEdit ? 'Saving...' : 'Save'}
+                </button>
+                <button onClick={cancelEdit} className="text-xs text-neutral-500">
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <p className={`${isReply ? 'text-xs' : 'text-sm'} text-neutral-700 mt-0.5 break-words`}>
+                {comment.comment_text}
+              </p>
+              <div className="flex items-center gap-3 mt-0.5">
+                <span className="text-[10px] text-neutral-400">{formatTimeAgo(comment.created_at)}</span>
+                {user && (
+                  <button
+                    onClick={() => startReply(comment)}
+                    className="text-[10px] text-neutral-400 font-semibold hover:text-neutral-600 transition-colors"
+                  >
+                    Reply
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    )
   }
 
   return (
@@ -146,6 +393,7 @@ function CommentsDialog({ postId, onClose }: { postId: string; onClose: () => vo
         className="bg-white rounded-t-2xl w-full max-w-lg max-h-[70vh] flex flex-col"
         onClick={e => e.stopPropagation()}
       >
+        {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-neutral-100">
           <h3 className="font-semibold text-sm">Comments</h3>
           <button onClick={onClose} className="p-1 hover:bg-neutral-100 rounded-full transition-colors">
@@ -154,6 +402,8 @@ function CommentsDialog({ postId, onClose }: { postId: string; onClose: () => vo
             </svg>
           </button>
         </div>
+
+        {/* Comments list */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4 min-h-0">
           {loading ? (
             <div className="space-y-3">
@@ -177,30 +427,70 @@ function CommentsDialog({ postId, onClose }: { postId: string; onClose: () => vo
             </div>
           ) : (
             comments.map((comment: any) => (
-              <motion.div
-                key={comment.id}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="flex gap-3"
-              >
-                <div className="w-8 h-8 rounded-full bg-neutral-100 overflow-hidden flex-shrink-0">
-                  {comment.user?.profile_image ? (
-                    <img src={comment.user.profile_image} alt="" className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center">
-                      <span className="text-[10px] text-neutral-500">{comment.user?.username?.[0]?.toUpperCase()}</span>
-                    </div>
-                  )}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <span className="text-xs font-semibold">{comment.user?.username}</span>
-                  <p className="text-sm text-neutral-700 mt-0.5 break-words">{comment.comment_text}</p>
-                  <span className="text-[10px] text-neutral-400">{formatTimeAgo(comment.created_at)}</span>
-                </div>
-              </motion.div>
+              <div key={comment.id}>
+                {renderComment(comment)}
+
+                {/* Reply thread */}
+                {comment.reply_count > 0 && (
+                  <div className="ml-4 pl-4 border-l-2 border-neutral-200 mt-2">
+                    {/* View replies button */}
+                    {!repliesLoaded[comment.id] && (
+                      <button
+                        onClick={() => fetchReplies(comment.id)}
+                        className="text-xs text-neutral-500 font-medium mb-2 hover:text-neutral-700 transition-colors"
+                      >
+                        View {comment.reply_count} {comment.reply_count === 1 ? 'reply' : 'replies'}
+                      </button>
+                    )}
+
+                    {/* Show loaded replies */}
+                    {repliesLoaded[comment.id] && repliesMap[comment.id] && (
+                      <>
+                        {(repliesExpanded[comment.id]
+                          ? repliesMap[comment.id]
+                          : repliesMap[comment.id].slice(0, 2)
+                        ).map((reply: any) => renderComment(reply, true))}
+
+                        {/* View more replies button */}
+                        {repliesMap[comment.id].length > 2 && !repliesExpanded[comment.id] && (
+                          <button
+                            onClick={() => setRepliesExpanded(prev => ({ ...prev, [comment.id]: true }))}
+                            className="text-xs text-neutral-500 font-medium mt-1 hover:text-neutral-700 transition-colors"
+                          >
+                            View more replies
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {/* If replies are loaded but empty (shouldn't happen, but safety) */}
+                {repliesLoaded[comment.id] && repliesMap[comment.id]?.length === 0 && comment.reply_count > 0 && (
+                  <div className="ml-4 pl-4 border-l-2 border-neutral-200 mt-2">
+                    <span className="text-xs text-neutral-400">Replies deleted</span>
+                  </div>
+                )}
+              </div>
             ))
           )}
         </div>
+
+        {/* Reply indicator */}
+        {replyTo && (
+          <div className="px-4 py-2 bg-neutral-50 border-t border-neutral-100 flex items-center gap-2">
+            <span className="text-xs text-neutral-500">
+              Replying to <span className="font-semibold text-neutral-700">@{replyTo.username}</span>
+            </span>
+            <button onClick={cancelReply} className="ml-auto p-0.5 hover:bg-neutral-200 rounded-full transition-colors">
+              <svg className="w-3.5 h-3.5 text-neutral-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+        )}
+
+        {/* Comment input */}
         {user && (
           <div className="p-4 border-t border-neutral-100 flex gap-3 items-center">
             <div className="w-8 h-8 rounded-full bg-neutral-100 overflow-hidden flex-shrink-0">
@@ -217,7 +507,7 @@ function CommentsDialog({ postId, onClose }: { postId: string; onClose: () => vo
               value={newComment}
               onChange={e => setNewComment(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && handleSubmit()}
-              placeholder="Add a comment..."
+              placeholder={replyTo ? `Reply to @${replyTo.username}...` : 'Add a comment...'}
               className="flex-1 text-sm outline-none bg-transparent placeholder:text-neutral-400"
             />
             <button
@@ -230,6 +520,50 @@ function CommentsDialog({ postId, onClose }: { postId: string; onClose: () => vo
           </div>
         )}
       </motion.div>
+
+      {/* Context menu for own comments */}
+      <AnimatePresence>
+        {contextMenu && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.9 }}
+            transition={{ duration: 0.12 }}
+            className="fixed z-[200] bg-white rounded-xl shadow-lg border border-neutral-200 py-1 min-w-[140px] overflow-hidden"
+            style={{
+              left: Math.min(contextMenu.x, window.innerWidth - 160),
+              top: Math.min(contextMenu.y - 10, window.innerHeight - 100),
+            }}
+            onClick={e => e.stopPropagation()}
+          >
+            <button
+              onClick={() => {
+                const comment = comments.find(c => c.id === contextMenu.commentId)
+                  || Object.values(repliesMap).flat().find(r => r.id === contextMenu.commentId)
+                if (comment) startEdit(comment)
+              }}
+              className="w-full flex items-center gap-2.5 px-4 py-2.5 hover:bg-neutral-50 transition-colors text-left"
+            >
+              <svg className="w-4 h-4 text-neutral-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10" />
+              </svg>
+              <span className="text-sm">Edit</span>
+            </button>
+            <button
+              onClick={() => handleDelete(contextMenu.commentId)}
+              disabled={deletingId === contextMenu.commentId}
+              className="w-full flex items-center gap-2.5 px-4 py-2.5 hover:bg-red-50 transition-colors text-left disabled:opacity-50"
+            >
+              <svg className="w-4 h-4 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
+              </svg>
+              <span className="text-sm text-red-500">
+                {deletingId === contextMenu.commentId ? 'Deleting...' : 'Delete'}
+              </span>
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </motion.div>
   )
 }

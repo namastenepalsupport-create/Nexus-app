@@ -27,6 +27,8 @@ export async function POST(req: NextRequest) {
       { table: 'messages', name: 'reply_to', definition: 'UUID REFERENCES public.messages(id) ON DELETE SET NULL' },
       // story_views table
       { table: 'story_views', name: 'viewed_at', definition: 'TIMESTAMPTZ DEFAULT NOW()' },
+      // comments table — parent_id for threaded replies
+      { table: 'comments', name: 'parent_id', definition: 'UUID REFERENCES public.comments(id) ON DELETE CASCADE' },
     ]
 
     for (const col of columnsToAdd) {
@@ -122,6 +124,7 @@ export async function GET() {
       { table: 'messages', name: 'is_edited', definition: '' },
       { table: 'messages', name: 'reply_to', definition: '' },
       { table: 'story_views', name: 'viewed_at', definition: '' },
+      { table: 'comments', name: 'parent_id', definition: '' },
     ]
     const status: Record<string, boolean> = {}
 

@@ -381,3 +381,192 @@ Stage Summary:
 - Debounced search inputs prevent excessive API calls
 - Better error handling with retry buttons in UI
 - Voice messages work correctly (duration preserved in response even if DB column missing)
+
+---
+Task ID: 1-2
+Agent: subagent
+Task: Upgrade comments system with long-press menu, edit/delete, threaded replies
+
+Work Log:
+- Read existing comments API route and CommentsDialog component in home-feed.tsx
+- Verified database schema already has `parent_id` column on comments table with index
+- Updated `/api/comments/route.ts`:
+  - GET: Added `parent_id` query param support — when provided, fetches replies for a specific comment; when not provided, fetches only top-level comments (parent_id IS NULL); also fetches reply counts for top-level comments
+  - POST: Added `parent_id` field support for threaded replies; creates notification for parent comment owner on reply
+  - PUT: New endpoint for editing comments — validates ownership (user_id match) before updating, returns updated comment with user profile
+  - DELETE: New endpoint for deleting comments — validates ownership before deleting
+- Rewrote `CommentsDialog` component in home-feed.tsx:
+  - Added state for reply mode (replyTo), edit mode (editingCommentId, editText), context menu, replies map, loaded/expanded tracking
+  - Long-press detection: 500ms timer on touchstart, cancelled on touchend/touchmove; onContextMenu for desktop right-click; only triggers for own comments
+  - Context menu popup with Edit and Delete options (animated with framer-motion)
+  - Edit mode: replaces comment text with input field, Save/Cancel buttons, calls PUT /api/comments
+  - Delete: calls DELETE /api/comments with loading state
+  - Threaded replies (Facebook-style): Reply button on each comment, input bar shows "Replying to @username" with cancel button, replies fetched lazily on "View X replies" click, shown indented (pl-6, border-l-2), smaller avatars (w-6 h-6) and text (text-[11px]), only 2 replies shown by default with "View more replies" button
+  - Preserved all existing functionality: loading skeletons, empty state, comment input bar, post button
+- Removed unused `isOwnComment` variable from renderComment
+- Lint passes clean with no errors
+
+Stage Summary:
+- Comments API now supports PUT (edit), DELETE (delete), and threaded replies via parent_id
+- GET endpoint fetches only top-level comments by default with reply counts; supports parent_id param for reply fetching
+- CommentsDialog upgraded with long-press/right-click menu for own comments (Edit/Delete)
+- Edit mode with inline input, Save/Cancel buttons
+- Threaded replies with lazy loading, indented display, smaller avatars, and "View more" pagination
+- All existing functionality preserved, lint clean
+
+---
+Task ID: 3-6
+Agent: subagent
+Task: Upgrade story viewer with menu, delete, auto-play, mobile fix, close-only nav
+
+Work Log:
+- Added 3-dot menu (⋮ vertical dots icon) between audio toggle and close button in header
+  - For own stories: shows "Delete Story" (red, with trash icon) and "Privacy" (with lock icon + sub-menu)
+  - For other users' stories: shows "Report" option (with flag icon)
+  - Privacy sub-menu expands inline with animated height transition, shows "Everyone", "Friends", "Only Me" with checkmark on selected option
+  - Menu uses framer-motion for open/close animations, closes on click-outside via mousedown listener
+- Removed Play/Pause system entirely:
+  - Removed `isPaused` state variable
+  - Removed `handlePointerDown` and `handlePointerUp` handlers from story content div
+  - Removed pause indicator (⏸ icon overlay with AnimatePresence)
+  - Removed `isPaused` from progress timer dependency — timer always runs
+  - Removed `isPaused` from video auto-play effect
+  - Removed `isPaused` from YouTube iframe conditional rendering
+  - Progress bars no longer check isPaused for transition style
+  - Removed `touchStartTime` ref (was only used for swipe-down timing)
+- Fixed mobile Story UI — reaction/reply buttons visibility:
+  - Changed bottom reaction bar from `pb-6` to `pb-[max(env(safe-area-inset-bottom,16px),16px)]` using inline style for iOS safe area
+  - Increased emoji/send/heart button touch targets from `w-10 h-10` to `w-11 h-11` (44px minimum for touch)
+  - Added `flex-shrink-0` to all interactive buttons in the reaction bar
+  - Reaction picker positioned dynamically using `style={{ bottom: 'calc(max(env(safe-area-inset-bottom, 16px), 16px) + 60px)' }}` to stay above reaction bar on all devices
+- Story navigation: only X button closes:
+  - Removed swipe-down-to-close (`deltaY > 80` check in handleTouchEnd)
+  - Removed tap-to-navigate (`handleClick` with left 30%/right 70% zones)
+  - Kept left/right swipe for next/prev story navigation
+  - Kept double-tap for quick ❤️ reaction
+  - `onClose` only triggered by X button click or when goNext hits the end of all stories
+- Implemented story deletion handler:
+  - Added `showDeleteDialog` state + AlertDialog component for confirmation ("Delete this story?")
+  - On confirm: calls `DELETE /api/stories` with `{ story_id, user_id }` (API already existed)
+  - On success: shows "Story deleted" toast (framer-motion animated), navigates to next story or closes viewer
+  - Added `deleteToast` state with auto-dismiss after 2 seconds
+  - Added `storyPrivacy` local state for privacy menu (UI-only, stored in state)
+- Lint passes clean with no errors
+
+Stage Summary:
+- 3-dot menu: Full dropdown with Delete Story (own stories), Privacy sub-menu (Everyone/Friends/Only Me), Report (other users' stories)
+- Auto-play: Stories play continuously without pause — no long-press, no pause indicator, timer always runs
+- Mobile fix: Safe area bottom padding, 44px touch targets, reaction picker positioned above safe area
+- Close-only navigation: X button and end-of-stories are the only ways to close; swipe-down and tap-zones removed; left/right swipe + double-tap preserved
+- Delete story: Confirmation dialog → DELETE API call → "Story deleted" toast → auto-navigate
+
+---
+Task ID: 7
+Agent: subagent
+Task: Implement Instagram-like music picker with filters, effects, preview
+
+Work Log:
+- Created new shared component `/src/components/nexus/music-picker.tsx` — a full-screen Instagram-style music picker with:
+  - Genre/Category tabs: "For You", "Trending", "Nepali", "Bollywood", "Pop", "Romantic", "Devotional" with animated underline indicator (framer-motion layoutId)
+  - Search bar at the top with magnifying glass icon and clear button, debounced 400ms search
+  - Song list with: album art thumbnail (w-12 h-12 rounded), truncated title (truncateTitle helper), channel name, play preview button overlay on thumbnail, animated equalizer bars while playing, selected checkmark (filled circle)
+  - Preview playback via hidden YouTube iframe (autoplay=1&start=X&end=X+15)
+  - Bottom panel (slides up when song selected) with:
+    - Effects row: horizontal scrollable chips — "Original" (default), "Reverb", "Lo-Fi", "Bass Boost", "Acoustic", "Nightcore" — active is filled bg-black, inactive is outline border
+    - Start time slider: range input 0-30s with value display
+    - Selected song info (thumbnail + title + artist + effect badge + start time badge) + "Done" button
+  - Props: `onSelect(track with effect/startTime)`, `onClose()`, `selectedTrack`
+  - Full-screen overlay with spring animation (slide up from bottom)
+  - Responsive and mobile-friendly with safe area padding
+- Updated `/src/components/nexus/story-create-screen.tsx`:
+  - Removed all inline music picker state variables (musicSearch, musicResults, searching, trendingMusic, musicError, searchTimerRef)
+  - Removed fetchTrendingMusic(), searchMusic() functions and useEffect
+  - Replaced the dropdown music picker with a button that opens the full-screen MusicPicker overlay
+  - Added handleMusicSelect() callback that receives track with effect/startTime
+  - Music indicator preview now shows effect name if non-Original
+  - Added AnimatePresence wrapper for MusicPicker overlay at component root level
+  - Button shows album art thumbnail when music is selected, chevron-right icon instead of dropdown chevron
+- Updated `/src/components/nexus/upload-screen.tsx`:
+  - Same cleanup as story-create-screen: removed all inline music picker state and functions
+  - Both post mode and story mode music buttons now open the full-screen MusicPicker overlay
+  - Both show album art thumbnail when selected, effect badge in subtitle
+  - Added handleMusicSelect() callback with useCallback
+  - Renamed uploadWithProgress to uploadWithProgressHelper to avoid naming conflict with import
+  - Added AnimatePresence wrapper for MusicPicker overlay
+- Lint passes clean with no errors
+
+Stage Summary:
+- New shared MusicPicker component: Instagram-style full-screen overlay with genre tabs, debounced search, preview playback, effects chips, start time slider, and "Done" confirmation
+- Story create screen: Inline dropdown replaced with full-screen MusicPicker overlay; effect/start time info shown on music indicator
+- Upload screen: Both post and story mode inline dropdowns replaced with full-screen MusicPicker overlay; consistent UI across both modes
+- Effects (UI-only): Original, Reverb, Lo-Fi, Bass Boost, Acoustic, Nightcore — stored in state, passed back with song selection
+- Start time slider: 0-30s range, passed to YouTube iframe preview URL and returned with selection
+
+---
+Task ID: 1-2
+Agent: Main + subagent
+Task: Comment long-press menu, Edit/Delete, threaded replies
+
+Work Log:
+- Updated /api/comments/route.ts with PUT (edit) and DELETE endpoints with ownership verification
+- Added parent_id support for threaded replies in POST and GET
+- GET now fetches only top-level comments by default, with reply_count attached
+- GET with parent_id query param fetches replies for a specific comment
+- Rewrote CommentsDialog in home-feed.tsx with:
+  - Long-press (500ms) / right-click context menu for own comments
+  - Edit mode with inline input, Save/Cancel buttons
+  - Delete with loading state
+  - Threaded replies with "Reply" button, indented tree structure
+  - Lazy-loaded replies via "View X replies" button
+  - "View more replies" expansion (2 shown by default)
+
+Stage Summary:
+- Full comment CRUD API with ownership checks
+- Facebook-style threaded replies in CommentsDialog
+- Long-press context menu for Edit/Delete on own comments
+
+---
+Task ID: 3-6
+Agent: Main + subagent
+Task: Story viewer upgrades - 3-dot menu, delete, auto-play, mobile fix, close-only nav
+
+Work Log:
+- Added 3-dot menu (⋮) button next to close button in story viewer header
+- Own stories: "Delete Story" + "Privacy" with expandable sub-menu (Everyone/Friends/Only Me)
+- Other users' stories: "Report" option
+- Removed isPaused state, long-press handlers, pause indicator overlay
+- Stories auto-play continuously without pause interaction
+- Fixed mobile UI: safe area insets for bottom bar, 44px touch targets
+- Removed swipe-down-to-close and tap-to-navigate (left 30%/right 70% zones)
+- Only X button or reaching end of all stories triggers onClose
+- Left/right swipe and double-tap for ❤️ preserved
+- Delete story with AlertDialog confirmation → API call → toast → auto-navigate
+
+Stage Summary:
+- Story viewer now has 3-dot menu with delete and privacy options
+- Auto-play like Instagram (no pause system)
+- Mobile-friendly with proper safe area and touch targets
+- Close-only navigation via X button
+
+---
+Task ID: 7
+Agent: Main + subagent
+Task: Instagram-like music picker with filters, effects, preview
+
+Work Log:
+- Created /src/components/nexus/music-picker.tsx (481 lines)
+- Genre/category tabs: For You, Trending, Nepali, Bollywood, Pop, Romantic, Devotional
+- Search bar with 400ms debounce and clear button
+- Song list with album art, truncated title/artist, play preview button
+- Preview playback via hidden YouTube iframe (15-second clips)
+- Effects row: Original, Reverb, Lo-Fi, Bass Boost, Acoustic, Nightcore
+- Start time slider (0-30s range)
+- Bottom panel with selected song info and "Done" button
+- Updated story-create-screen.tsx to use MusicPicker overlay
+- Updated upload-screen.tsx to use MusicPicker overlay
+- Added comments.parent_id column to migrate endpoint
+
+Stage Summary:
+- Full Instagram-style music picker with genres, search, preview, effects, and start time
+- Replaced inline dropdown pickers in both story and upload screens
+- Added parent_id migration for threaded comments
