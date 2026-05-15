@@ -84,3 +84,23 @@ Stage Summary:
 - Outgoing calling sound plays in call-overlay.tsx when making a call, stops when call connects/ends/is rejected
 - Both sounds loop continuously until their respective call states change
 - No duplicate ringtone — ringtone is only in app-shell.tsx since CallOverlay isn't rendered for incoming calls
+---
+Task ID: 1
+Agent: Main Agent
+Task: Fix video/reel upload failed error
+
+Work Log:
+- Investigated upload failure - found /api/upload route was completely missing
+- Multiple components (upload-screen, story-create-screen, messages-screen, profile-screen) all POST to /api/upload but no route existed
+- Created /api/upload/route.ts with full Supabase Storage upload support
+- Supports buckets: images, videos, stories, avatars, audio
+- Validates MIME types per bucket, file size (100MB max)
+- Auto-creates storage buckets if they don't exist
+- Handles RLS/permission errors with retry logic
+- Returns public URL after successful upload
+- Tested with real file upload - working correctly
+
+Stage Summary:
+- Created /api/upload/route.ts - was the root cause of all upload failures
+- Upload now works for posts, stories, reels, profile pictures, and voice messages
+- Lint passes, dev server compiles correctly
