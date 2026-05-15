@@ -905,7 +905,7 @@ export function MessagesScreen() {
             {/* Audio Call */}
             <motion.button
               whileTap={{ scale: 0.85 }}
-              onClick={() => startCall(selectedChat, 'audio', user?.username || 'User')}
+              onClick={() => startCall(selectedChat, 'audio', chatUserName, user?.profile_image || null, undefined, chatUser?.profile_image || null)}
               className="p-2 hover:bg-accent rounded-full transition-colors"
               title="Audio call"
             >
@@ -916,7 +916,7 @@ export function MessagesScreen() {
             {/* Video Call */}
             <motion.button
               whileTap={{ scale: 0.85 }}
-              onClick={() => startCall(selectedChat, 'video', user?.username || 'User')}
+              onClick={() => startCall(selectedChat, 'video', chatUserName, user?.profile_image || null, undefined, chatUser?.profile_image || null)}
               className="p-2 hover:bg-accent rounded-full transition-colors"
               title="Video call"
             >

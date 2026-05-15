@@ -8,10 +8,11 @@ interface CallContextValue {
   callState: CallState
   callType: CallType
   callerName: string
+  callerProfileImage: string | null
   incomingCall: IncomingCallData | null
   localStream: MediaStream | null
   remoteStream: MediaStream | null
-  startCall: (targetUserId: string, type: CallType, displayName: string) => Promise<void>
+  startCall: (targetUserId: string, type: CallType, displayName: string, profileImage?: string | null, fullName?: string, targetProfileImage?: string | null) => Promise<void>
   answerCall: () => Promise<void>
   endCall: () => void
   rejectCall: () => void
@@ -28,6 +29,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     callState: webrtc.callState,
     callType: webrtc.callType,
     callerName: webrtc.callerName,
+    callerProfileImage: webrtc.callerProfileImage,
     incomingCall: webrtc.incomingCall,
     localStream: webrtc.localStream,
     remoteStream: webrtc.remoteStream,
@@ -40,6 +42,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     webrtc.callState,
     webrtc.callType,
     webrtc.callerName,
+    webrtc.callerProfileImage,
     webrtc.incomingCall,
     webrtc.localStream,
     webrtc.remoteStream,

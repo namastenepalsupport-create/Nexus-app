@@ -33,7 +33,7 @@ const navItems = [
 export function AppShell() {
   const { currentPage, navigateTo } = useAppStore()
   const { user, isAuthenticated, isLoading, authView, setUser, setSession, setLoading, setAuthView } = useAuthStore()
-  const { callState, callType, callerName, localStream, remoteStream, answerCall, rejectCall, endCall, replaceVideoTrack } = useCall()
+  const { callState, callType, callerName, callerProfileImage, localStream, remoteStream, answerCall, rejectCall, endCall, replaceVideoTrack } = useCall()
 
   // Initialize auth from localStorage
   useEffect(() => {
@@ -258,22 +258,50 @@ export function AppShell() {
             animate={{ y: 0 }}
             exit={{ y: -100 }}
             transition={{ type: 'spring', stiffness: 300, damping: 25 }}
-            className="fixed top-0 left-0 right-0 z-[200] bg-neutral-900 text-white px-4 py-3 flex items-center justify-between safe-area-top max-w-lg mx-auto"
+            className="fixed top-0 left-0 right-0 z-[200] text-white px-4 py-3 flex items-center justify-between safe-area-top max-w-lg mx-auto overflow-hidden"
           >
-            <div className="flex items-center gap-3">
+            {/* Background blur with caller image */}
+            {callerProfileImage && (
+              <>
+                <img src={callerProfileImage} alt="" className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-30" />
+                <div className="absolute inset-0 bg-neutral-900/85" />
+              </>
+            )}
+            {!callerProfileImage && (
+              <div className="absolute inset-0 bg-neutral-900" />
+            )}
+            <div className="flex items-center gap-3 relative z-10">
               <motion.div
                 animate={{ scale: [1, 1.1, 1] }}
                 transition={{ duration: 1.5, repeat: Infinity }}
-                className="w-10 h-10 rounded-full bg-gradient-to-br from-green-500 to-emerald-600 flex items-center justify-center"
+                className="w-10 h-10 rounded-full overflow-hidden border border-white/20"
               >
-                <span className="text-lg font-bold">{callerName?.[0]?.toUpperCase() || '?'}</span>
+                {callerProfileImage ? (
+                  <img src={callerProfileImage} alt={callerName} className="w-full h-full object-cover" />
+                ) : (
+                  <div className="w-full h-full bg-gradient-to-br from-green-500 to-emerald-600 flex items-center justify-center">
+                    <span className="text-lg font-bold">{callerName?.[0]?.toUpperCase() || '?'}</span>
+                  </div>
+                )}
               </motion.div>
               <div>
                 <p className="text-sm font-semibold">{callerName}</p>
-                <p className="text-xs text-neutral-400">{callType === 'video' ? 'Video Call' : 'Audio Call'} · Incoming...</p>
+                <div className="flex items-center gap-1.5">
+                  {callType === 'video' ? (
+                    <svg viewBox="0 0 24 24" fill="none" className="w-3 h-3 text-neutral-400">
+                      <path d="M23 7L16 12L23 17V7Z" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
+                      <rect x="1" y="5" width="15" height="14" rx="2" stroke="currentColor" strokeWidth={1.5} />
+                    </svg>
+                  ) : (
+                    <svg viewBox="0 0 24 24" fill="none" className="w-3 h-3 text-neutral-400">
+                      <path d="M22 16.92V19.92C22 20.48 21.56 20.93 21 20.97C20.17 21.03 19.35 20.99 18.55 20.84C16.87 20.51 15.29 19.83 13.9 18.85C12.62 17.96 11.51 16.87 10.62 15.59C9.64 14.2 8.96 12.62 8.63 10.94C8.48 10.14 8.44 9.32 8.5 8.49C8.54 7.93 8.99 7.5 9.55 7.5H12.55C13.02 7.5 13.42 7.84 13.49 8.3C13.55 8.74 13.66 9.17 13.81 9.58C13.93 9.9 13.85 10.26 13.6 10.5L12.31 11.79C13.13 13.3 14.39 14.56 15.9 15.38L17.19 14.09C17.43 13.85 17.79 13.77 18.11 13.89C18.52 14.04 18.95 14.15 19.39 14.21C19.86 14.28 20.2 14.68 20.2 15.15V16.92H22Z" fill="currentColor" />
+                    </svg>
+                  )}
+                  <p className="text-xs text-neutral-400">{callType === 'video' ? 'Video' : 'Audio'} · Incoming...</p>
+                </div>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 relative z-10">
               <button
                 onClick={rejectCall}
                 className="w-10 h-10 rounded-full bg-red-500 flex items-center justify-center active:scale-90 transition-transform"
@@ -296,12 +324,13 @@ export function AppShell() {
         )}
       </AnimatePresence>
 
-      {/* Full CallOverlay for outgoing and connected states */}
-      {(callState === 'outgoing' || callState === 'connected') && (
+      {/* Full CallOverlay for outgoing, connected, no-answer, and rejected states */}
+      {(callState === 'outgoing' || callState === 'connected' || callState === 'no-answer' || callState === 'rejected') && (
         <CallOverlay
           callState={callState}
           callType={callType}
           callerName={callerName}
+          callerProfileImage={callerProfileImage}
           localStream={localStream}
           remoteStream={remoteStream}
           onAnswer={answerCall}

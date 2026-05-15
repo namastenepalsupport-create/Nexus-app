@@ -4,11 +4,14 @@ import { useRef, useState, useCallback, useEffect } from 'react'
 import { io, Socket } from 'socket.io-client'
 
 type CallType = 'audio' | 'video'
-type CallState = 'idle' | 'incoming' | 'outgoing' | 'connected'
+type CallState = 'idle' | 'incoming' | 'outgoing' | 'connected' | 'no-answer' | 'rejected'
 
 interface IncomingCallData {
   callerId: string
   callerName: string
+  callerProfileImage: string | null
+  callerFullName?: string
+  targetProfileImage?: string | null
   offer: RTCSessionDescriptionInit
   callType: CallType
 }
@@ -23,18 +26,19 @@ const ICE_SERVERS: RTCConfiguration = {
   ]
 }
 
+// Call timeout duration in ms (45 seconds - like Messenger)
+const CALL_TIMEOUT_MS = 45000
+
 export type { CallType, CallState, IncomingCallData }
 
 /**
  * Parse the m-line types and their order from an SDP string.
- * Returns an array like ['audio', 'video'] preserving the order.
  */
 function parseMLinesFromSdp(sdp: string): string[] {
   const mLines: string[] = []
   for (const line of sdp.split('\n')) {
     const trimmed = line.trim()
     if (trimmed.startsWith('m=')) {
-      // m=audio 9 UDP/TLS/RTP/SAVPF ... or m=video 9 UDP/TLS/RTP/SAVPF ...
       const kind = trimmed.split(' ')[0].split('=')[1]
       if (kind === 'audio' || kind === 'video') {
         mLines.push(kind)
@@ -46,8 +50,6 @@ function parseMLinesFromSdp(sdp: string): string[] {
 
 /**
  * Reorder m-lines in the answer SDP to match the offer SDP's m-line order.
- * This is a safety net — if the answer's m-lines are out of order relative
- * to the offer, we swap the sections so they align.
  */
 function reorderAnswerMlinesToMatchOffer(
   offerSdp: string,
@@ -56,7 +58,6 @@ function reorderAnswerMlinesToMatchOffer(
   const offerOrder = parseMLinesFromSdp(offerSdp)
   const answerOrder = parseMLinesFromSdp(answerSdp)
 
-  // If counts differ or orders already match, nothing to do
   if (
     offerOrder.length !== answerOrder.length ||
     offerOrder.every((kind, i) => kind === answerOrder[i])
@@ -64,10 +65,7 @@ function reorderAnswerMlinesToMatchOffer(
     return answerSdp
   }
 
-  // Split answer SDP into sections (header + m-line sections)
   const lines = answerSdp.split('\n')
-
-  // Extract the session-level header (everything before the first m= line)
   const headerLines: string[] = []
   const mSections: { kind: string; lines: string[] }[] = []
   let currentMSection: { kind: string; lines: string[] } | null = null
@@ -85,9 +83,7 @@ function reorderAnswerMlinesToMatchOffer(
     }
   }
 
-  // Reorder m-sections to match offer order
   const reordered = [...mSections]
-  // Build a map from kind to indices in the answer
   const kindIndices = new Map<string, number[]>()
   mSections.forEach((sec, i) => {
     const arr = kindIndices.get(sec.kind) || []
@@ -95,7 +91,6 @@ function reorderAnswerMlinesToMatchOffer(
     kindIndices.set(sec.kind, arr)
   })
 
-  // Assign each offer m-line to the corresponding answer m-section
   const usedIndices = new Set<number>()
   for (let i = 0; i < offerOrder.length; i++) {
     const targetKind = offerOrder[i]
@@ -107,7 +102,6 @@ function reorderAnswerMlinesToMatchOffer(
     }
   }
 
-  // Reconstruct SDP
   const result = [
     ...headerLines,
     ...reordered.flatMap(sec => sec.lines),
@@ -122,14 +116,21 @@ export function useWebRTC(userId: string) {
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null)
   const [callType, setCallType] = useState<CallType>('audio')
   const [callerName, setCallerName] = useState('')
+  const [callerProfileImage, setCallerProfileImage] = useState<string | null>(null)
   const [localStream, setLocalStream] = useState<MediaStream | null>(null)
 
   const socketRef = useRef<Socket | null>(null)
   const pcRef = useRef<RTCPeerConnection | null>(null)
   const localStreamRef = useRef<MediaStream | null>(null)
   const targetUserIdRef = useRef<string | null>(null)
+  const callTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const cleanup = useCallback(() => {
+    // Clear call timeout
+    if (callTimeoutRef.current) {
+      clearTimeout(callTimeoutRef.current)
+      callTimeoutRef.current = null
+    }
     if (pcRef.current) {
       pcRef.current.close()
       pcRef.current = null
@@ -144,6 +145,7 @@ export function useWebRTC(userId: string) {
     setCallState('idle')
     setIncomingCall(null)
     setCallerName('')
+    setCallerProfileImage(null)
   }, [])
 
   // Connect to signaling server
@@ -154,20 +156,27 @@ export function useWebRTC(userId: string) {
     socketRef.current = socket
 
     socket.on('connect', () => {
-      socket.emit('register', userId)
+      // Register with userId - profile image will be sent when starting a call
+      socket.emit('register', { userId })
     })
 
     socket.on('incoming-call', (data: IncomingCallData) => {
       setIncomingCall(data)
       setCallState('incoming')
-      setCallerName(data.callerName)
+      setCallerName(data.callerName || data.callerFullName || 'Unknown')
+      setCallerProfileImage(data.callerProfileImage || null)
       setCallType(data.callType)
     })
 
     socket.on('call-answered', async ({ answer }: { answer: RTCSessionDescriptionInit }) => {
       if (pcRef.current && pcRef.current.signalingState === 'have-local-offer') {
         try {
-          // Safety net: reorder answer m-lines to match our offer if needed
+          // Clear call timeout since the call was answered
+          if (callTimeoutRef.current) {
+            clearTimeout(callTimeoutRef.current)
+            callTimeoutRef.current = null
+          }
+
           const localOfferSdp = pcRef.current.localDescription?.sdp || ''
           let answerSdp = answer.sdp || ''
           if (localOfferSdp && answerSdp) {
@@ -196,8 +205,20 @@ export function useWebRTC(userId: string) {
       }
     })
 
-    socket.on('call-ended', () => {
+    socket.on('call-ended', ({ reason }: { reason?: string }) => {
       cleanup()
+    })
+
+    socket.on('call-rejected', () => {
+      if (callTimeoutRef.current) {
+        clearTimeout(callTimeoutRef.current)
+        callTimeoutRef.current = null
+      }
+      setCallState('rejected')
+      // Auto-cleanup after showing rejected state briefly
+      setTimeout(() => {
+        cleanup()
+      }, 2000)
     })
 
     return () => {
@@ -206,10 +227,19 @@ export function useWebRTC(userId: string) {
     }
   }, [userId, cleanup])
 
-  const startCall = useCallback(async (targetUserId: string, type: CallType, displayName: string) => {
+  const startCall = useCallback(async (
+    targetUserId: string,
+    type: CallType,
+    displayName: string,
+    profileImage?: string | null,
+    fullName?: string,
+    targetProfileImage?: string | null,
+  ) => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia(
-        type === 'video' ? { audio: true, video: true } : { audio: true }
+        type === 'video'
+          ? { audio: true, video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } }
+          : { audio: true }
       )
       localStreamRef.current = stream
       setLocalStream(stream)
@@ -218,13 +248,7 @@ export function useWebRTC(userId: string) {
       const pc = new RTCPeerConnection(ICE_SERVERS)
       pcRef.current = pc
 
-      // Use addTransceiver instead of addTrack to explicitly control
-      // transceiver creation and m-line order. This guarantees that:
-      //   - Audio m-line always comes first
-      //   - Video m-line (if present) always comes second
-      //   - No extra recvonly m-lines are created
-      // The deprecated offerToReceiveAudio/Video options are removed because
-      // addTransceiver already determines which m-lines appear in the offer.
+      // Use addTransceiver for explicit m-line control
       const audioTrack = stream.getAudioTracks()[0]
       if (audioTrack) {
         pc.addTransceiver(audioTrack, {
@@ -254,15 +278,18 @@ export function useWebRTC(userId: string) {
       }
 
       pc.oniceconnectionstatechange = () => {
-        if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected') {
-          if (pc.iceConnectionState === 'failed') {
-            pc.restartIce()
-          }
+        if (pc.iceConnectionState === 'failed') {
+          pc.restartIce()
+        } else if (pc.iceConnectionState === 'disconnected') {
+          // Give it a moment before cleaning up - might reconnect
+          setTimeout(() => {
+            if (pcRef.current && pcRef.current.iceConnectionState === 'disconnected') {
+              cleanup()
+            }
+          }, 5000)
         }
       }
 
-      // Create offer — no offerToReceiveAudio/Video needed.
-      // addTransceiver already controls which m-lines appear in the SDP.
       const offer = await pc.createOffer()
       await pc.setLocalDescription(offer)
 
@@ -271,10 +298,28 @@ export function useWebRTC(userId: string) {
         offer,
         callType: type,
         callerName: displayName,
+        callerProfileImage: profileImage || null,
+        callerFullName: fullName || displayName,
       })
 
       setCallState('outgoing')
+      setCallerName(displayName)
+      setCallerProfileImage(targetProfileImage || null)
       targetUserIdRef.current = targetUserId
+
+      // Set call timeout - if not answered within timeout, auto-end
+      callTimeoutRef.current = setTimeout(() => {
+        // No answer - notify the other user and show no-answer state
+        socketRef.current?.emit('call-end', {
+          targetUserId,
+          reason: 'no-answer',
+        })
+        setCallState('no-answer')
+        // Auto-cleanup after showing no-answer state
+        setTimeout(() => {
+          cleanup()
+        }, 3000)
+      }, CALL_TIMEOUT_MS)
     } catch (err) {
       console.error('Failed to start call:', err)
       cleanup()
@@ -285,7 +330,9 @@ export function useWebRTC(userId: string) {
     if (!incomingCall) return
     try {
       const stream = await navigator.mediaDevices.getUserMedia(
-        incomingCall.callType === 'video' ? { audio: true, video: true } : { audio: true }
+        incomingCall.callType === 'video'
+          ? { audio: true, video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } }
+          : { audio: true }
       )
       localStreamRef.current = stream
       setLocalStream(stream)
@@ -293,7 +340,6 @@ export function useWebRTC(userId: string) {
       const pc = new RTCPeerConnection(ICE_SERVERS)
       pcRef.current = pc
 
-      // Set up event handlers BEFORE setting remote description
       pc.ontrack = (e) => {
         setRemoteStream(e.streams[0])
       }
@@ -308,23 +354,19 @@ export function useWebRTC(userId: string) {
       }
 
       pc.oniceconnectionstatechange = () => {
-        if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected') {
-          if (pc.iceConnectionState === 'failed') {
-            pc.restartIce()
-          }
+        if (pc.iceConnectionState === 'failed') {
+          pc.restartIce()
+        } else if (pc.iceConnectionState === 'disconnected') {
+          setTimeout(() => {
+            if (pcRef.current && pcRef.current.iceConnectionState === 'disconnected') {
+              cleanup()
+            }
+          }, 5000)
         }
       }
 
-      // CRITICAL: Set remote description (the offer) FIRST.
-      // This creates transceivers matching the offer's m-line order.
-      // We must NOT call addTrack/addTransceiver before this, because
-      // that would create additional transceivers and break m-line ordering.
       await pc.setRemoteDescription(new RTCSessionDescription(incomingCall.offer))
 
-      // Use the EXISTING transceivers created by setRemoteDescription.
-      // Replace their sender tracks with our local tracks.
-      // Do NOT use addTrack — that would create NEW transceivers and
-      // cause the "m-lines in answer doesn't match order in offer" error.
       const transceivers = pc.getTransceivers()
       for (const transceiver of transceivers) {
         const kind = transceiver.receiver.track.kind
@@ -340,10 +382,6 @@ export function useWebRTC(userId: string) {
             await transceiver.sender.replaceTrack(videoTrack)
             transceiver.direction = 'sendrecv'
           } else {
-            // No local video track available (camera denied or audio-only
-            // answer to a video call). Set to recvonly so we still receive
-            // the remote video without sending our own, keeping the m-line
-            // count and order consistent with the offer.
             transceiver.direction = 'recvonly'
           }
         }
@@ -368,7 +406,7 @@ export function useWebRTC(userId: string) {
   const endCall = useCallback(() => {
     const targetId = targetUserIdRef.current || incomingCall?.callerId
     if (targetId && socketRef.current) {
-      socketRef.current.emit('call-end', { targetUserId: targetId })
+      socketRef.current.emit('call-end', { targetUserId: targetId, reason: 'ended' })
     }
     targetUserIdRef.current = null
     cleanup()
@@ -377,7 +415,7 @@ export function useWebRTC(userId: string) {
   const rejectCall = useCallback(() => {
     const targetId = targetUserIdRef.current || incomingCall?.callerId
     if (targetId && socketRef.current) {
-      socketRef.current.emit('call-end', { targetUserId: targetId })
+      socketRef.current.emit('call-rejected', { targetUserId: targetId })
     }
     targetUserIdRef.current = null
     cleanup()
@@ -397,6 +435,7 @@ export function useWebRTC(userId: string) {
     callState,
     callType,
     callerName,
+    callerProfileImage,
     incomingCall,
     localStream,
     remoteStream,
