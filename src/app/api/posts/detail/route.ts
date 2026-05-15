@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 
 export async function GET(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const searchParams = req.nextUrl.searchParams
     const postId = searchParams.get('postId')
     const userId = searchParams.get('userId')
@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Post ID is required' }, { status: 400 })
     }
 
-    const { data: post, error } = await supabase
+    const { data: post, error } = await supabaseServer
       .from('posts')
       .select(`
         *,
@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
     let isSaved = false
 
     if (userId) {
-      const { data: like } = await supabase
+      const { data: like } = await supabaseServer
         .from('likes')
         .select('id')
         .eq('post_id', postId)
@@ -41,7 +41,7 @@ export async function GET(req: NextRequest) {
         .single()
       isLiked = !!like
 
-      const { data: saved } = await supabase
+      const { data: saved } = await supabaseServer
         .from('saved_posts')
         .select('id')
         .eq('post_id', postId)

@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 
 // GET user profile or list of users
 export async function GET(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const searchParams = req.nextUrl.searchParams
     const userId = searchParams.get('userId')
     const username = searchParams.get('username')
@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
 
     if (userId) {
       // Get specific user
-      const { data: profile, error } = await supabase
+      const { data: profile, error } = await supabaseServer
         .from('profiles')
         .select('*')
         .eq('id', userId)
@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
       // Check if current user follows this user
       let isFollowing = false
       if (currentUserId && currentUserId !== userId) {
-        const { data: follow } = await supabase
+        const { data: follow } = await supabaseServer
           .from('follows')
           .select('id')
           .eq('follower_id', currentUserId)
@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
       }
 
       // Get user's posts count
-      const { count: postsCount } = await supabase
+      const { count: postsCount } = await supabaseServer
         .from('posts')
         .select('*', { count: 'exact', head: true })
         .eq('user_id', userId)
@@ -46,7 +46,7 @@ export async function GET(req: NextRequest) {
 
     if (username) {
       // Search by username
-      const { data: users, error } = await supabase
+      const { data: users, error } = await supabaseServer
         .from('profiles')
         .select('*')
         .ilike('username', `%${username}%`)
@@ -57,7 +57,7 @@ export async function GET(req: NextRequest) {
     }
 
     // Get all users (for admin)
-    const { data: users, error } = await supabase
+    const { data: users, error } = await supabaseServer
       .from('profiles')
       .select('*')
       .order('created_at', { ascending: false })
@@ -74,19 +74,31 @@ export async function GET(req: NextRequest) {
 // PUT update profile
 export async function PUT(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
-    const { userId, username, bio, profile_image } = await req.json()
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
+    const { userId, username, bio, profile_image, full_name, website, phone, gender, is_private } = await req.json()
 
     if (!userId) {
       return NextResponse.json({ error: 'User ID is required' }, { status: 400 })
     }
 
-    const updates: any = {}
+    const updates: Record<string, unknown> = {}
     if (username !== undefined) updates.username = username
     if (bio !== undefined) updates.bio = bio
     if (profile_image !== undefined) updates.profile_image = profile_image
+    if (full_name !== undefined) updates.full_name = full_name
+    if (website !== undefined) updates.website = website
+    if (phone !== undefined) updates.phone = phone
+    if (gender !== undefined) updates.gender = gender
+    if (is_private !== undefined) updates.is_private = is_private
 
-    const { data: profile, error } = await supabase
+    if (Object.keys(updates).length > 0) {
+      updates.updated_at = new Date().toISOString()
+    }
+
+    const { data: profile, error } = await supabaseServer
       .from('profiles')
       .update(updates)
       .eq('id', userId)
@@ -104,7 +116,10 @@ export async function PUT(req: NextRequest) {
 // DELETE user account
 export async function DELETE(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const { userId } = await req.json()
 
     if (!userId) {
@@ -112,7 +127,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     // Delete user (cascades to all related data)
-    const { error } = await supabase.auth.admin.deleteUser(userId)
+    const { error } = await supabaseServer.auth.admin.deleteUser(userId)
 
     if (error) return NextResponse.json({ error: error.message }, { status: 400 })
     return NextResponse.json({ message: 'Account deleted successfully' })

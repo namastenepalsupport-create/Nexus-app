@@ -1,19 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const { user_id, post_id } = await req.json()
 
     if (!user_id || !post_id) {
       return NextResponse.json({ error: 'User ID and Post ID are required' }, { status: 400 })
     }
 
-    const { data: existing } = await supabase
+    const { data: existing } = await supabaseServer
       .from('saved_posts')
       .select('id')
       .eq('user_id', user_id)
@@ -21,7 +21,7 @@ export async function POST(req: NextRequest) {
       .single()
 
     if (existing) {
-      const { error } = await supabase
+      const { error } = await supabaseServer
         .from('saved_posts')
         .delete()
         .eq('user_id', user_id)
@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
       if (error) return NextResponse.json({ error: error.message }, { status: 400 })
       return NextResponse.json({ saved: false })
     } else {
-      const { error } = await supabase
+      const { error } = await supabaseServer
         .from('saved_posts')
         .insert({ user_id, post_id })
 

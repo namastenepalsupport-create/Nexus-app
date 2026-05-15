@@ -19,3 +19,4 @@ function createSafeServerClient(): SupabaseClient {
 }
 
 export const supabaseServer = createSafeServerClient()
+export const isSupabaseServerConfigured = !!(supabaseUrl && supabaseServiceKey)

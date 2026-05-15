@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 
 export async function GET(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const searchParams = req.nextUrl.searchParams
     const userId = searchParams.get('userId')
     const currentUserId = searchParams.get('currentUserId')
@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'User ID is required' }, { status: 400 })
     }
 
-    const { data: posts, error } = await supabase
+    const { data: posts, error } = await supabaseServer
       .from('posts')
       .select(`
         *,
@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
     const transformedPosts = posts?.map(async post => {
       let is_liked = false
       if (currentUserId) {
-        const { data: like } = await supabase
+        const { data: like } = await supabaseServer
           .from('likes')
           .select('id')
           .eq('post_id', post.id)

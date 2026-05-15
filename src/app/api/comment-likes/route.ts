@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 
 // POST /api/comment-likes - Toggle comment like
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const { user_id, comment_id } = await req.json()
 
     if (!user_id || !comment_id) {
@@ -15,7 +15,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Check if already liked - try comment_likes table first
-    const { data: existing, error: fetchError } = await supabase
+    const { data: existing, error: fetchError } = await supabaseServer
       .from('comment_likes')
       .select('id')
       .eq('user_id', user_id)
@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
 
     if (existing) {
       // Unlike
-      const { error } = await supabase
+      const { error } = await supabaseServer
         .from('comment_likes')
         .delete()
         .eq('user_id', user_id)
@@ -45,7 +45,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ liked: false })
     } else {
       // Like
-      const { error } = await supabase
+      const { error } = await supabaseServer
         .from('comment_likes')
         .insert({ user_id, comment_id })
 

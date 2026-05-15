@@ -1,20 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 
 // GET /api/posts - Get feed posts
 export async function GET(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ posts: [] })
+    }
+
     const searchParams = req.nextUrl.searchParams
     const page = parseInt(searchParams.get('page') || '0')
     const limit = parseInt(searchParams.get('limit') || '10')
     const userId = searchParams.get('userId')
     const mediaType = searchParams.get('type') // frontend sends ?type=video
 
-    let query = supabase
+    let query = supabaseServer
       .from('posts')
       .select(`
         *,
@@ -57,7 +57,10 @@ export async function GET(req: NextRequest) {
 // POST /api/posts - Create a new post
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const { user_id, media_url, caption, type, music_video_id, music_title, music_artist, location } = await req.json()
 
     if (!user_id) {
@@ -77,7 +80,7 @@ export async function POST(req: NextRequest) {
     if (music_title) insertData.music_title = music_title
     if (music_artist) insertData.music_artist = music_artist
 
-    const { data: post, error } = await supabase
+    const { data: post, error } = await supabaseServer
       .from('posts')
       .insert(insertData)
       .select(`
@@ -90,6 +93,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 400 })
     }
 
+    // Update posts_count on the profile
+    await supabaseServer.rpc('increment_posts_count', { user_id_input: user_id }).catch(() => {
+      // Fallback: manually increment if RPC doesn't exist
+      supabaseServer
+        .from('profiles')
+        .update({ posts_count: (await supabaseServer.from('profiles').select('posts_count').eq('id', user_id).single()).data?.posts_count + 1 })
+        .eq('id', user_id)
+        .catch(() => {})
+    })
+
     return NextResponse.json({ post })
   } catch (error) {
     console.error('Create post error:', error)
@@ -100,14 +113,17 @@ export async function POST(req: NextRequest) {
 // DELETE /api/posts - Delete a post
 export async function DELETE(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const { postId, userId } = await req.json()
 
     if (!postId || !userId) {
       return NextResponse.json({ error: 'Post ID and User ID are required' }, { status: 400 })
     }
 
-    const { error } = await supabase
+    const { error } = await supabaseServer
       .from('posts')
       .delete()
       .eq('id', postId)

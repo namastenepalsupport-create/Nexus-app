@@ -1,9 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 import { createNotification } from '@/lib/create-notification'
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
 
 // Track which columns are known to be missing (avoids repeated failing inserts)
 let knownMissingColumns: Set<string> = new Set()
@@ -15,9 +12,8 @@ let knownMissingColumns: Set<string> = new Set()
 async function checkColumnExists(column: string): Promise<boolean> {
   if (knownMissingColumns.has(column)) return false
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
     // Try to select just the column with a limit 0 query
-    const { error } = await supabase
+    const { error } = await supabaseServer
       .from('messages')
       .select(column)
       .limit(1)
@@ -45,6 +41,8 @@ export async function addMissingMessageColumns(): Promise<{ duration: boolean; m
   const result = { duration: false, media_url: false, deleted_for: false }
 
   // Try adding via Supabase Management API
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || ''
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || ''
   const projectRef = supabaseUrl.replace('https://', '').replace('.supabase.co', '')
   const managementUrl = `https://api.supabase.com/v1/projects/${projectRef}/database/query`
 
@@ -60,14 +58,13 @@ export async function addMissingMessageColumns(): Promise<{ duration: boolean; m
   // Try using exec_sql RPC first
   for (const col of columnsToAdd) {
     try {
-      const supabase = createClient(supabaseUrl, serviceKey)
       const colDefs: Record<string, string> = {
         duration: 'INTEGER DEFAULT 0',
         media_url: 'TEXT',
         deleted_for: 'TEXT DEFAULT NULL',
       }
       const colDef = colDefs[col] || 'TEXT'
-      await supabase.rpc('exec_sql', {
+      await supabaseServer.rpc('exec_sql', {
         sql: `ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS ${col} ${colDef};`
       })
       result[col as keyof typeof result] = true
@@ -105,7 +102,10 @@ export async function addMissingMessageColumns(): Promise<{ duration: boolean; m
 // GET conversations list or messages in a conversation
 export async function GET(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const searchParams = req.nextUrl.searchParams
     const userId = searchParams.get('userId')
     const otherUserId = searchParams.get('otherUserId')
@@ -118,12 +118,12 @@ export async function GET(req: NextRequest) {
     // If otherUserId is provided, get or create a conversation and fetch its messages
     if (otherUserId) {
       // Find existing conversation between these two users
-      const { data: userConvos } = await supabase
+      const { data: userConvos } = await supabaseServer
         .from('conversation_participants')
         .select('conversation_id')
         .eq('user_id', userId)
 
-      const { data: otherConvos } = await supabase
+      const { data: otherConvos } = await supabaseServer
         .from('conversation_participants')
         .select('conversation_id')
         .eq('user_id', otherUserId)
@@ -135,7 +135,7 @@ export async function GET(req: NextRequest) {
 
       // If no conversation exists, create one
       if (!convoId) {
-        const { data: newConvo, error: convoError } = await supabase
+        const { data: newConvo, error: convoError } = await supabaseServer
           .from('conversations')
           .insert({ type: 'direct', created_by: userId })
           .select('id')
@@ -149,7 +149,7 @@ export async function GET(req: NextRequest) {
         convoId = newConvo.id
 
         // Add both participants
-        await supabase.from('conversation_participants').insert([
+        await supabaseServer.from('conversation_participants').insert([
           { conversation_id: convoId, user_id: userId, role: 'member' },
           { conversation_id: convoId, user_id: otherUserId, role: 'member' },
         ])
@@ -164,7 +164,7 @@ export async function GET(req: NextRequest) {
         : `id, conversation_id, sender_id, message_type, content, is_deleted, is_edited, reply_to, created_at, updated_at${hasMediaUrl ? ', media_url' : ''}${hasDuration ? ', duration' : ''}${hasDeletedFor ? ', deleted_for' : ''}`
 
       // Fetch messages in this conversation
-      const { data: messages, error: msgError } = await supabase
+      const { data: messages, error: msgError } = await supabaseServer
         .from('messages')
         .select(selectCols)
         .eq('conversation_id', convoId)
@@ -174,7 +174,7 @@ export async function GET(req: NextRequest) {
       if (msgError) {
         console.error('Fetch messages error:', msgError)
         // Fallback: try selecting only core columns
-        const { data: fallbackMessages, error: fbError } = await supabase
+        const { data: fallbackMessages, error: fbError } = await supabaseServer
           .from('messages')
           .select('id, conversation_id, sender_id, message_type, content, created_at')
           .eq('conversation_id', convoId)
@@ -208,7 +208,7 @@ export async function GET(req: NextRequest) {
       }) || []
 
       // Get the other user's last_read_at to determine seen status
-      const { data: otherParticipant } = await supabase
+      const { data: otherParticipant } = await supabaseServer
         .from('conversation_participants')
         .select('last_read_at')
         .eq('conversation_id', convoId)
@@ -221,7 +221,7 @@ export async function GET(req: NextRequest) {
       const senderIds = new Set(filteredMessages.map(m => m.sender_id) || [])
       let senderMap = new Map()
       if (senderIds.size > 0) {
-        const { data: profiles } = await supabase
+        const { data: profiles } = await supabaseServer
           .from('profiles')
           .select('id, username, profile_image')
           .in('id', Array.from(senderIds))
@@ -258,7 +258,7 @@ export async function GET(req: NextRequest) {
     }
 
     // Get user's conversations list
-    const { data: participants, error: partError } = await supabase
+    const { data: participants, error: partError } = await supabaseServer
       .from('conversation_participants')
       .select('conversation_id, last_read_at')
       .eq('user_id', userId)
@@ -270,7 +270,7 @@ export async function GET(req: NextRequest) {
     const convoIds = participants.map(p => p.conversation_id)
 
     // Get all other participants for these conversations
-    const { data: allParticipants } = await supabase
+    const { data: allParticipants } = await supabaseServer
       .from('conversation_participants')
       .select('conversation_id, user_id')
       .in('conversation_id', convoIds)
@@ -280,7 +280,7 @@ export async function GET(req: NextRequest) {
     const otherUserIds = new Set(allParticipants?.map(p => p.user_id) || [])
     let profileMap = new Map()
     if (otherUserIds.size > 0) {
-      const { data: profiles } = await supabase
+      const { data: profiles } = await supabaseServer
         .from('profiles')
         .select('id, username, profile_image')
         .in('id', Array.from(otherUserIds))
@@ -294,7 +294,7 @@ export async function GET(req: NextRequest) {
     })
 
     // Get last message for each conversation
-    const { data: lastMessages } = await supabase
+    const { data: lastMessages } = await supabaseServer
       .from('messages')
       .select('conversation_id, content, sender_id, created_at, is_deleted, message_type')
       .in('conversation_id', convoIds)
@@ -348,10 +348,13 @@ export async function GET(req: NextRequest) {
 // POST send message
 export async function POST(req: NextRequest) {
   try {
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     // Try to add missing columns on first call
     await addMissingMessageColumns()
 
-    const supabase = createClient(supabaseUrl, serviceKey)
     const { sender_id, receiver_id, message, message_type, media_url, duration } = await req.json()
 
     if (!sender_id || !receiver_id || !message) {
@@ -361,12 +364,12 @@ export async function POST(req: NextRequest) {
     const msgType = message_type || 'text'
 
     // Find or create conversation
-    const { data: userConvos } = await supabase
+    const { data: userConvos } = await supabaseServer
       .from('conversation_participants')
       .select('conversation_id')
       .eq('user_id', sender_id)
 
-    const { data: otherConvos } = await supabase
+    const { data: otherConvos } = await supabaseServer
       .from('conversation_participants')
       .select('conversation_id')
       .eq('user_id', receiver_id)
@@ -378,7 +381,7 @@ export async function POST(req: NextRequest) {
 
     if (!convoId) {
       // Create new conversation
-      const { data: newConvo, error: convoError } = await supabase
+      const { data: newConvo, error: convoError } = await supabaseServer
         .from('conversations')
         .insert({ type: 'direct', created_by: sender_id })
         .select('id')
@@ -392,7 +395,7 @@ export async function POST(req: NextRequest) {
       convoId = newConvo.id
 
       // Add both participants
-      await supabase.from('conversation_participants').insert([
+      await supabaseServer.from('conversation_participants').insert([
         { conversation_id: convoId, user_id: sender_id, role: 'member' },
         { conversation_id: convoId, user_id: receiver_id, role: 'member' },
       ])
@@ -413,7 +416,7 @@ export async function POST(req: NextRequest) {
     if (duration != null && hasDuration) insertData.duration = duration
 
     // Insert message
-    let { data: msg, error } = await supabase
+    let { data: msg, error } = await supabaseServer
       .from('messages')
       .insert(insertData)
       .select('*')
@@ -433,7 +436,7 @@ export async function POST(req: NextRequest) {
         delete insertData[missingCol]
 
         // Retry insert
-        const retry = await supabase
+        const retry = await supabaseServer
           .from('messages')
           .insert(insertData)
           .select('*')
@@ -454,20 +457,20 @@ export async function POST(req: NextRequest) {
     }
 
     // Update conversation last_message_at
-    await supabase
+    await supabaseServer
       .from('conversations')
       .update({ last_message_at: new Date().toISOString() })
       .eq('id', convoId)
 
     // Fetch sender profile
-    const { data: senderProfile } = await supabase
+    const { data: senderProfile } = await supabaseServer
       .from('profiles')
       .select('id, username, profile_image')
       .eq('id', sender_id)
       .single()
 
     // Get the other user's last_read_at for seen status
-    const { data: otherParticipant } = await supabase
+    const { data: otherParticipant } = await supabaseServer
       .from('conversation_participants')
       .select('last_read_at')
       .eq('conversation_id', convoId)
@@ -512,7 +515,10 @@ export async function POST(req: NextRequest) {
 // PUT mark messages as read (update last_read_at in conversation_participants)
 export async function PUT(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const { userId, otherUserId } = await req.json()
 
     if (!userId || !otherUserId) {
@@ -520,12 +526,12 @@ export async function PUT(req: NextRequest) {
     }
 
     // Find the conversation between these two users
-    const { data: userConvos } = await supabase
+    const { data: userConvos } = await supabaseServer
       .from('conversation_participants')
       .select('conversation_id')
       .eq('user_id', userId)
 
-    const { data: otherConvos } = await supabase
+    const { data: otherConvos } = await supabaseServer
       .from('conversation_participants')
       .select('conversation_id')
       .eq('user_id', otherUserId)
@@ -542,7 +548,7 @@ export async function PUT(req: NextRequest) {
     const now = new Date().toISOString()
 
     // Update last_read_at for the current user in this conversation
-    const { error: updateError } = await supabase
+    const { error: updateError } = await supabaseServer
       .from('conversation_participants')
       .update({ last_read_at: now })
       .eq('conversation_id', convoId)
@@ -563,7 +569,10 @@ export async function PUT(req: NextRequest) {
 // DELETE unsend or delete_for_me
 export async function DELETE(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const { message_id, user_id, mode } = await req.json()
 
     if (!message_id || !user_id || !mode) {
@@ -575,7 +584,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     // Fetch the message to verify it exists
-    const { data: message, error: fetchError } = await supabase
+    const { data: message, error: fetchError } = await supabaseServer
       .from('messages')
       .select('id, sender_id, deleted_for')
       .eq('id', message_id)
@@ -592,7 +601,7 @@ export async function DELETE(req: NextRequest) {
       }
 
       // Set is_deleted = true (hides it for BOTH users)
-      const { error: updateError } = await supabase
+      const { error: updateError } = await supabaseServer
         .from('messages')
         .update({ is_deleted: true })
         .eq('id', message_id)
@@ -604,7 +613,7 @@ export async function DELETE(req: NextRequest) {
 
       // Delete all reactions for this message
       try {
-        await supabase
+        await supabaseServer
           .from('message_reactions')
           .delete()
           .eq('message_id', message_id)
@@ -637,7 +646,7 @@ export async function DELETE(req: NextRequest) {
             ? `${existingIds.join(',')},${user_id}`
             : user_id
 
-          const { error: updateError } = await supabase
+          const { error: updateError } = await supabaseServer
             .from('messages')
             .update({ deleted_for: newDeletedFor })
             .eq('id', message_id)
@@ -645,7 +654,7 @@ export async function DELETE(req: NextRequest) {
           if (updateError) {
             console.error('Delete for me error (deleted_for update):', updateError)
             // Fallback to is_deleted = true
-            const { error: fallbackError } = await supabase
+            const { error: fallbackError } = await supabaseServer
               .from('messages')
               .update({ is_deleted: true })
               .eq('id', message_id)
@@ -662,7 +671,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     // Fallback: deleted_for column doesn't exist, use is_deleted = true
-    const { error: fallbackError } = await supabase
+    const { error: fallbackError } = await supabaseServer
       .from('messages')
       .update({ is_deleted: true })
       .eq('id', message_id)

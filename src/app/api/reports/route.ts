@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const { post_id, reporter_id, reason } = await req.json()
 
     if (!post_id) {
@@ -14,7 +14,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Insert report - if reports table doesn't exist, just acknowledge
-    const { error } = await supabase
+    const { error } = await supabaseServer
       .from('reports')
       .insert({
         post_id,

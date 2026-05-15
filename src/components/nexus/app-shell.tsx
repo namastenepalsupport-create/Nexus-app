@@ -107,13 +107,18 @@ export function AppShell() {
             const res = await fetch('/api/auth/session', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ access_token: session.access_token }),
+              body: JSON.stringify({
+                access_token: session.access_token,
+                refresh_token: session.refresh_token,
+              }),
             })
             const data = await res.json()
             if (res.ok && data.profile) {
               setUser(data.profile)
-              setSession(session)
-              // Will transition to app after splash
+              // If the server returned a refreshed session, use it
+              const updatedSession = data.session || session
+              setSession(updatedSession)
+              localStorage.setItem('nexus_session', JSON.stringify(updatedSession))
             } else {
               localStorage.removeItem('nexus_session')
             }

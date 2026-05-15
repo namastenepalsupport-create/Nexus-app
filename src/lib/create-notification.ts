@@ -1,7 +1,4 @@
-import { createClient } from '@supabase/supabase-js'
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 
 interface CreateNotificationParams {
   user_id: string
@@ -27,13 +24,16 @@ export async function createNotification({
   // Don't create self-notifications
   if (user_id === actor_id) return null
 
-  const supabase = createClient(supabaseUrl, serviceKey)
+  if (!isSupabaseServerConfigured) {
+    console.error('Supabase not configured, cannot create notification')
+    return null
+  }
 
   // Deduplication: check for an existing notification with the same
   // user_id + actor_id + type (+ reference_id for like/comment) within the last 24 hours
   const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
 
-  let query = supabase
+  let query = supabaseServer
     .from('notifications')
     .select('id')
     .eq('user_id', user_id)
@@ -58,7 +58,7 @@ export async function createNotification({
       updateData.reference_id = reference_id
     }
 
-    const { error } = await supabase
+    const { error } = await supabaseServer
       .from('notifications')
       .update(updateData)
       .eq('id', existing.id)
@@ -82,7 +82,7 @@ export async function createNotification({
     insertData.reference_id = reference_id
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseServer
     .from('notifications')
     .insert(insertData)
     .select('id')

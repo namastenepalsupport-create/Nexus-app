@@ -1,18 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 
 // GET endpoint: Fetch all active stories grouped by user
 export async function GET(req: NextRequest) {
   try {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ storyGroups: [] })
+    }
 
     const searchParams = req.nextUrl.searchParams
     const userId = searchParams.get('userId')
 
     // 1. Fetch all non-expired stories with user profile
-    const { data: stories, error: storiesError } = await supabase
+    const { data: stories, error: storiesError } = await supabaseServer
       .from('stories')
       .select(`
         *,
@@ -23,7 +23,6 @@ export async function GET(req: NextRequest) {
 
     if (storiesError) {
       console.error('Fetch stories error:', storiesError)
-      // If the table doesn't exist yet, return empty arrays
       return NextResponse.json({ storyGroups: [] })
     }
 
@@ -36,7 +35,7 @@ export async function GET(req: NextRequest) {
     // 2. Fetch story_views for the current user
     let viewedStoryIds: Set<string> = new Set()
     if (userId) {
-      const { data: views, error: viewsError } = await supabase
+      const { data: views, error: viewsError } = await supabaseServer
         .from('story_views')
         .select('story_id')
         .eq('user_id', userId)
@@ -48,7 +47,7 @@ export async function GET(req: NextRequest) {
     }
 
     // 3. Fetch story_reactions for all the fetched stories
-    const { data: reactions, error: reactionsError } = await supabase
+    const { data: reactions, error: reactionsError } = await supabaseServer
       .from('story_reactions')
       .select('story_id, user_id, emoji, created_at, user:profiles(id, username, profile_image)')
       .in('story_id', storyIds)
@@ -124,7 +123,6 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ storyGroups })
   } catch (error) {
     console.error('Get stories error:', error)
-    // Gracefully return empty result instead of error
     return NextResponse.json({ storyGroups: [] })
   }
 }
@@ -132,9 +130,9 @@ export async function GET(req: NextRequest) {
 // POST endpoint: Create a new story, react to a story, or mark story as viewed
 export async function POST(req: NextRequest) {
   try {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
 
     const body = await req.json()
     const action = body.action
@@ -150,7 +148,7 @@ export async function POST(req: NextRequest) {
         )
       }
 
-      const { data: reaction, error } = await supabase
+      const { data: reaction, error } = await supabaseServer
         .from('story_reactions')
         .insert({ story_id, user_id, emoji })
         .select(`
@@ -178,30 +176,26 @@ export async function POST(req: NextRequest) {
         )
       }
 
-      // Use upsert via service role to ignore duplicates (ON CONFLICT)
-      // Note: story_views may not have a 'viewed_at' column, so we try with it first
-      let insertData: Record<string, unknown> = { story_id, user_id, viewed_at: new Date().toISOString() }
-      let { data: view, error } = await supabase
+      let insertData: Record<string, unknown> = { story_id, user_id }
+      let { data: view, error } = await supabaseServer
         .from('story_views')
         .upsert(insertData, { onConflict: 'story_id,user_id' })
         .select()
         .single()
 
-      // If viewed_at column doesn't exist, retry without it
-      if (error && error.message && error.message.includes('Could not find')) {
-        insertData = { story_id, user_id }
-        const retry = await supabase
-          .from('story_views')
-          .upsert(insertData, { onConflict: 'story_id,user_id' })
-          .select()
-          .single()
-        view = retry.data
-        error = retry.error
-      }
-
       if (error) {
         console.error('Mark story viewed error:', error)
-        return NextResponse.json({ error: error.message }, { status: 400 })
+        // Try insert without upsert as fallback
+        const { data: retryData, error: retryError } = await supabaseServer
+          .from('story_views')
+          .insert(insertData)
+          .select()
+          .single()
+
+        if (retryError && !retryError.message?.includes('duplicate')) {
+          return NextResponse.json({ error: retryError.message }, { status: 400 })
+        }
+        view = retryData
       }
 
       return NextResponse.json({ view })
@@ -231,10 +225,10 @@ export async function POST(req: NextRequest) {
     const now = new Date()
     const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString()
 
-    // Cap duration at 30 seconds (like Instagram/WhatsApp stories with music)
+    // Cap duration at 30 seconds
     const cappedDuration = duration ? Math.min(duration, 30) : null
 
-    const { data: story, error } = await supabase
+    const { data: story, error } = await supabaseServer
       .from('stories')
       .insert({
         user_id,
@@ -270,9 +264,9 @@ export async function POST(req: NextRequest) {
 // DELETE endpoint: Delete a story (only own stories)
 export async function DELETE(req: NextRequest) {
   try {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
 
     const body = await req.json()
     const { story_id, user_id } = body
@@ -285,7 +279,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     // Verify ownership before deleting
-    const { data: story, error: fetchError } = await supabase
+    const { data: story, error: fetchError } = await supabaseServer
       .from('stories')
       .select('user_id')
       .eq('id', story_id)
@@ -302,7 +296,7 @@ export async function DELETE(req: NextRequest) {
       )
     }
 
-    const { error: deleteError } = await supabase
+    const { error: deleteError } = await supabaseServer
       .from('stories')
       .delete()
       .eq('id', story_id)

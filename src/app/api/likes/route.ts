@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 import { createNotification } from '@/lib/create-notification'
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
 
 // POST toggle like
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const { user_id, post_id } = await req.json()
 
     if (!user_id || !post_id) {
@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Check if already liked
-    const { data: existing } = await supabase
+    const { data: existing } = await supabaseServer
       .from('likes')
       .select('id')
       .eq('user_id', user_id)
@@ -25,7 +25,7 @@ export async function POST(req: NextRequest) {
 
     if (existing) {
       // Unlike
-      const { error } = await supabase
+      const { error } = await supabaseServer
         .from('likes')
         .delete()
         .eq('user_id', user_id)
@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ liked: false })
     } else {
       // Like
-      const { error } = await supabase
+      const { error } = await supabaseServer
         .from('likes')
         .insert({ user_id, post_id })
 
@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
       }
 
       // Create notification
-      const { data: post } = await supabase
+      const { data: post } = await supabaseServer
         .from('posts')
         .select('user_id')
         .eq('id', post_id)

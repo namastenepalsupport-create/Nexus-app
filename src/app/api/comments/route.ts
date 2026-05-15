@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 import { createNotification } from '@/lib/create-notification'
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
 
 // GET comments for a post, or replies for a specific comment
 export async function GET(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ comments: [] })
+    }
+
     const searchParams = req.nextUrl.searchParams
     const postId = searchParams.get('postId')
     const parentId = searchParams.get('parent_id')
@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Post ID is required' }, { status: 400 })
     }
 
-    let query = supabase
+    let query = supabaseServer
       .from('comments')
       .select(`
         *,
@@ -44,7 +44,7 @@ export async function GET(req: NextRequest) {
     // For top-level comments, also fetch reply counts
     if (!parentId && comments && comments.length > 0) {
       const commentIds = comments.map((c: { id: string }) => c.id)
-      const { data: replyCounts } = await supabase
+      const { data: replyCounts } = await supabaseServer
         .from('comments')
         .select('parent_id')
         .in('parent_id', commentIds)
@@ -77,7 +77,10 @@ export async function GET(req: NextRequest) {
 // POST create a comment or reply
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const { post_id, user_id, comment_text, parent_id } = await req.json()
 
     if (!post_id || !user_id || !comment_text) {
@@ -89,7 +92,7 @@ export async function POST(req: NextRequest) {
       insertData.parent_id = parent_id
     }
 
-    const { data: comment, error } = await supabase
+    const { data: comment, error } = await supabaseServer
       .from('comments')
       .insert(insertData)
       .select(`
@@ -104,7 +107,7 @@ export async function POST(req: NextRequest) {
 
     // Create notification for post owner (for top-level comments)
     if (!parent_id) {
-      const { data: post } = await supabase
+      const { data: post } = await supabaseServer
         .from('posts')
         .select('user_id')
         .eq('id', post_id)
@@ -120,7 +123,7 @@ export async function POST(req: NextRequest) {
       }
     } else {
       // Create notification for parent comment owner (for replies)
-      const { data: parentComment } = await supabase
+      const { data: parentComment } = await supabaseServer
         .from('comments')
         .select('user_id')
         .eq('id', parent_id)
@@ -146,7 +149,10 @@ export async function POST(req: NextRequest) {
 // PUT edit a comment
 export async function PUT(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const { comment_id, user_id, comment_text } = await req.json()
 
     if (!comment_id || !user_id || !comment_text) {
@@ -154,7 +160,7 @@ export async function PUT(req: NextRequest) {
     }
 
     // Verify ownership
-    const { data: existing, error: fetchError } = await supabase
+    const { data: existing, error: fetchError } = await supabaseServer
       .from('comments')
       .select('user_id')
       .eq('id', comment_id)
@@ -168,7 +174,7 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: 'You can only edit your own comments' }, { status: 403 })
     }
 
-    const { data: comment, error } = await supabase
+    const { data: comment, error } = await supabaseServer
       .from('comments')
       .update({ comment_text })
       .eq('id', comment_id)
@@ -192,7 +198,10 @@ export async function PUT(req: NextRequest) {
 // DELETE a comment
 export async function DELETE(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const { comment_id, user_id } = await req.json()
 
     if (!comment_id || !user_id) {
@@ -200,7 +209,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     // Verify ownership
-    const { data: existing, error: fetchError } = await supabase
+    const { data: existing, error: fetchError } = await supabaseServer
       .from('comments')
       .select('user_id, post_id')
       .eq('id', comment_id)
@@ -214,7 +223,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: 'You can only delete your own comments' }, { status: 403 })
     }
 
-    const { error } = await supabase
+    const { error } = await supabaseServer
       .from('comments')
       .delete()
       .eq('id', comment_id)

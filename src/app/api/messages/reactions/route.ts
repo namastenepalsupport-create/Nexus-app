@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 
 // GET /api/messages/reactions?messageId=...
 export async function GET(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const messageId = req.nextUrl.searchParams.get('messageId')
 
     if (!messageId) {
@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
       )
     }
 
-    const { data: reactions, error } = await supabase
+    const { data: reactions, error } = await supabaseServer
       .from('message_reactions')
       .select('id, message_id, user_id, emoji, created_at, user:profiles(id, username, profile_image)')
       .eq('message_id', messageId)
@@ -44,7 +44,10 @@ export async function GET(req: NextRequest) {
 // POST /api/messages/reactions  { message_id, user_id, emoji }
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const { message_id, user_id, emoji } = await req.json()
 
     if (!message_id || !user_id || !emoji) {
@@ -55,7 +58,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Check if the user already reacted with this emoji on this message
-    const { data: existing, error: fetchError } = await supabase
+    const { data: existing, error: fetchError } = await supabaseServer
       .from('message_reactions')
       .select('id')
       .eq('message_id', message_id)
@@ -71,7 +74,7 @@ export async function POST(req: NextRequest) {
 
     if (existing) {
       // Toggle off — delete the reaction
-      const { error: deleteError } = await supabase
+      const { error: deleteError } = await supabaseServer
         .from('message_reactions')
         .delete()
         .eq('id', existing.id)
@@ -85,7 +88,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Insert the new reaction
-    const { data: inserted, error: insertError } = await supabase
+    const { data: inserted, error: insertError } = await supabaseServer
       .from('message_reactions')
       .insert({ message_id, user_id, emoji })
       .select('id, message_id, user_id, emoji, created_at')
@@ -97,7 +100,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Fetch the user profile for the response
-    const { data: profile, error: profileError } = await supabase
+    const { data: profile, error: profileError } = await supabaseServer
       .from('profiles')
       .select('id, username, profile_image')
       .eq('id', user_id)

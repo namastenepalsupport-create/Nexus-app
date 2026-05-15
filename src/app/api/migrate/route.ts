@@ -1,8 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 
 type ColumnMigration = { table: string; name: string; definition: string }
 
@@ -13,7 +10,12 @@ type ColumnMigration = { table: string; name: string; definition: string }
  */
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || ''
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || ''
     const results: Record<string, { success: boolean; message: string }> = {}
 
     // All missing columns that need to be added
@@ -33,7 +35,7 @@ export async function POST(req: NextRequest) {
 
     for (const col of columnsToAdd) {
       // Check if column exists by trying to select it
-      const { error: checkError } = await supabase
+      const { error: checkError } = await supabaseServer
         .from(col.table)
         .select(col.name)
         .limit(1)
@@ -50,7 +52,7 @@ export async function POST(req: NextRequest) {
 
       // Try adding via exec_sql RPC
       try {
-        const { error: rpcError } = await supabase.rpc('exec_sql', {
+        const { error: rpcError } = await supabaseServer.rpc('exec_sql', {
           sql: `ALTER TABLE public.${col.table} ADD COLUMN IF NOT EXISTS ${col.name} ${col.definition};`
         })
         if (!rpcError) {
@@ -96,7 +98,7 @@ export async function POST(req: NextRequest) {
 
     // Also update the message_type CHECK constraint to include new types
     try {
-      await supabase.rpc('exec_sql', {
+      await supabaseServer.rpc('exec_sql', {
         sql: `ALTER TABLE public.messages DROP CONSTRAINT IF EXISTS messages_message_type_check;
               ALTER TABLE public.messages ADD CONSTRAINT messages_message_type_check 
               CHECK (message_type IN ('text', 'image', 'video', 'voice', 'post_share', 'story_share', 'link', 'call_audio', 'call_video', 'story_reply'));`
@@ -115,7 +117,10 @@ export async function POST(req: NextRequest) {
 // GET /api/migrate — check which columns are missing
 export async function GET() {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const columns: ColumnMigration[] = [
       { table: 'messages', name: 'duration', definition: '' },
       { table: 'messages', name: 'media_url', definition: '' },
@@ -129,7 +134,7 @@ export async function GET() {
     const status: Record<string, boolean> = {}
 
     for (const col of columns) {
-      const { error } = await supabase.from(col.table).select(col.name).limit(1)
+      const { error } = await supabaseServer.from(col.table).select(col.name).limit(1)
       const isMissing = error && error.message && (
         error.message.includes('Could not find') ||
         (error.message.includes('column') && error.message.includes('does not exist'))

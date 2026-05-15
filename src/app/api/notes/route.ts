@@ -1,19 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 
 // GET - Fetch active notes with user profiles and reply counts
 export async function GET(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const searchParams = req.nextUrl.searchParams
     const noteId = searchParams.get('noteId')
 
     // Fetch replies for a specific note
     if (noteId) {
-      const { data: replies, error } = await supabase
+      const { data: replies, error } = await supabaseServer
         .from('note_replies')
         .select('id, note_id, user_id, reply_text, created_at')
         .eq('note_id', noteId)
@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
 
       // Fetch user profiles for replies
       const replyUserIds = [...new Set((replies || []).map((r: any) => r.user_id))]
-      const { data: replyUsers } = await supabase
+      const { data: replyUsers } = await supabaseServer
         .from('profiles')
         .select('id, username, profile_image')
         .in('id', replyUserIds)
@@ -39,7 +39,7 @@ export async function GET(req: NextRequest) {
     }
 
     // Fetch active notes (not expired)
-    const { data: notes, error } = await supabase
+    const { data: notes, error } = await supabaseServer
       .from('notes')
       .select('*')
       .gt('expires_at', new Date().toISOString())
@@ -58,7 +58,7 @@ export async function GET(req: NextRequest) {
 
     // Fetch user profiles for notes
     const noteUserIds = [...new Set(notes.map((n: any) => n.user_id))]
-    const { data: noteUsers } = await supabase
+    const { data: noteUsers } = await supabaseServer
       .from('profiles')
       .select('id, username, profile_image')
       .in('id', noteUserIds)
@@ -66,7 +66,7 @@ export async function GET(req: NextRequest) {
 
     // Get reply counts
     const noteIds = notes.map((n: any) => n.id)
-    const { data: replyCounts } = await supabase
+    const { data: replyCounts } = await supabaseServer
       .from('note_replies')
       .select('note_id')
       .in('note_id', noteIds)
@@ -95,7 +95,10 @@ export async function GET(req: NextRequest) {
 // POST - Create a note or reply to a note
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const body = await req.json()
     const action = body.action
 
@@ -107,7 +110,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Note ID, User ID, and reply text are required' }, { status: 400 })
       }
 
-      const { data: reply, error } = await supabase
+      const { data: reply, error } = await supabaseServer
         .from('note_replies')
         .insert({ note_id, user_id, reply_text })
         .select('id, note_id, user_id, reply_text, created_at')
@@ -121,7 +124,7 @@ export async function POST(req: NextRequest) {
       }
 
       // Fetch user profile for reply
-      const { data: replyUser } = await supabase
+      const { data: replyUser } = await supabaseServer
         .from('profiles')
         .select('id, username, profile_image')
         .eq('id', user_id)
@@ -166,7 +169,7 @@ export async function POST(req: NextRequest) {
       expires_at: expiresAt,
     }
 
-    const { data: note, error } = await supabase
+    const { data: note, error } = await supabaseServer
       .from('notes')
       .insert(insertData)
       .select('*')
@@ -180,7 +183,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Fetch user profile
-    const { data: noteUser } = await supabase
+    const { data: noteUser } = await supabaseServer
       .from('profiles')
       .select('id, username, profile_image')
       .eq('id', user_id)
@@ -197,14 +200,17 @@ export async function POST(req: NextRequest) {
 // DELETE - Delete a note (only own notes)
 export async function DELETE(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const { note_id, user_id } = await req.json()
 
     if (!note_id || !user_id) {
       return NextResponse.json({ error: 'Note ID and User ID are required' }, { status: 400 })
     }
 
-    const { error } = await supabase
+    const { error } = await supabaseServer
       .from('notes')
       .delete()
       .eq('id', note_id)

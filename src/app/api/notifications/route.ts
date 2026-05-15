@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 import { createNotification } from '@/lib/create-notification'
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
 
 // GET notifications
 export async function GET(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ notifications: [], unread_count: 0 })
+    }
+
     const searchParams = req.nextUrl.searchParams
     const userId = searchParams.get('userId')
 
@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'User ID is required' }, { status: 400 })
     }
 
-    let { data: notifications, error } = await supabase
+    let { data: notifications, error } = await supabaseServer
       .from('notifications')
       .select(`
         *,
@@ -47,7 +47,7 @@ export async function GET(req: NextRequest) {
         // Check which follow relationships still exist
         const actorIds = Array.from(latestFollowByActor.keys())
         if (actorIds.length > 0) {
-          const { data: activeFollows } = await supabase
+          const { data: activeFollows } = await supabaseServer
             .from('follows')
             .select('follower_id')
             .eq('following_id', userId)
@@ -68,7 +68,10 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    return NextResponse.json({ notifications })
+    // Also return unread count
+    const unreadCount = notifications?.filter(n => !n.read).length || 0
+
+    return NextResponse.json({ notifications, unread_count: unreadCount })
   } catch (error) {
     console.error('Get notifications error:', error)
     return NextResponse.json({ error: 'Failed to fetch notifications' }, { status: 500 })
@@ -114,7 +117,10 @@ export async function POST(req: NextRequest) {
 // PUT mark as read
 export async function PUT(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const { userId, notificationId, markAll } = await req.json()
 
     if (!userId) {
@@ -122,7 +128,7 @@ export async function PUT(req: NextRequest) {
     }
 
     if (markAll) {
-      const { error } = await supabase
+      const { error } = await supabaseServer
         .from('notifications')
         .update({ read: true })
         .eq('user_id', userId)
@@ -130,7 +136,7 @@ export async function PUT(req: NextRequest) {
 
       if (error) return NextResponse.json({ error: error.message }, { status: 400 })
     } else if (notificationId) {
-      const { error } = await supabase
+      const { error } = await supabaseServer
         .from('notifications')
         .update({ read: true })
         .eq('id', notificationId)

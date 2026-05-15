@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 import { createNotification } from '@/lib/create-notification'
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
 
 export async function POST(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const { follower_id, following_id } = await req.json()
 
     if (!follower_id || !following_id) {
@@ -18,7 +18,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Cannot follow yourself' }, { status: 400 })
     }
 
-    const { data: existing } = await supabase
+    const { data: existing } = await supabaseServer
       .from('follows')
       .select('id')
       .eq('follower_id', follower_id)
@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
 
     if (existing) {
       // Unfollow - the on_follow_change trigger will auto-decrement counters
-      const { error } = await supabase
+      const { error } = await supabaseServer
         .from('follows')
         .delete()
         .eq('follower_id', follower_id)
@@ -36,31 +36,31 @@ export async function POST(req: NextRequest) {
       if (error) return NextResponse.json({ error: error.message }, { status: 400 })
 
       // Also manually update counts as fallback (in case trigger isn't set up)
-      const { data: followerProfile } = await supabase
+      const { data: followerProfile } = await supabaseServer
         .from('profiles')
         .select('following_count')
         .eq('id', follower_id)
         .single()
       if (followerProfile) {
-        await supabase
+        await supabaseServer
           .from('profiles')
           .update({ following_count: Math.max(0, (followerProfile.following_count || 0) - 1) })
           .eq('id', follower_id)
       }
-      const { data: followingProfile } = await supabase
+      const { data: followingProfile } = await supabaseServer
         .from('profiles')
         .select('followers_count')
         .eq('id', following_id)
         .single()
       if (followingProfile) {
-        await supabase
+        await supabaseServer
           .from('profiles')
           .update({ followers_count: Math.max(0, (followingProfile.followers_count || 0) - 1) })
           .eq('id', following_id)
       }
 
       // Delete the follow notification since the user unfollowed
-      await supabase
+      await supabaseServer
         .from('notifications')
         .delete()
         .eq('user_id', following_id)
@@ -70,31 +70,31 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ following: false })
     } else {
       // Follow - the on_follow_change trigger will auto-increment counters
-      const { error } = await supabase
+      const { error } = await supabaseServer
         .from('follows')
         .insert({ follower_id, following_id })
 
       if (error) return NextResponse.json({ error: error.message }, { status: 400 })
 
       // Also manually update counts as fallback
-      const { data: followerProfile } = await supabase
+      const { data: followerProfile } = await supabaseServer
         .from('profiles')
         .select('following_count')
         .eq('id', follower_id)
         .single()
       if (followerProfile) {
-        await supabase
+        await supabaseServer
           .from('profiles')
           .update({ following_count: (followerProfile.following_count || 0) + 1 })
           .eq('id', follower_id)
       }
-      const { data: followingProfile } = await supabase
+      const { data: followingProfile } = await supabaseServer
         .from('profiles')
         .select('followers_count')
         .eq('id', following_id)
         .single()
       if (followingProfile) {
-        await supabase
+        await supabaseServer
           .from('profiles')
           .update({ followers_count: (followingProfile.followers_count || 0) + 1 })
           .eq('id', following_id)

@@ -1,23 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 
 // GET admin stats
 export async function GET(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
 
     const [usersRes, postsRes, commentsRes, messagesRes] = await Promise.all([
-      supabase.from('profiles').select('*', { count: 'exact', head: true }),
-      supabase.from('posts').select('*', { count: 'exact', head: true }),
-      supabase.from('comments').select('*', { count: 'exact', head: true }),
-      supabase.from('messages').select('*', { count: 'exact', head: true }),
+      supabaseServer.from('profiles').select('*', { count: 'exact', head: true }),
+      supabaseServer.from('posts').select('*', { count: 'exact', head: true }),
+      supabaseServer.from('comments').select('*', { count: 'exact', head: true }),
+      supabaseServer.from('messages').select('*', { count: 'exact', head: true }),
     ])
 
     // Get recent posts
-    const { data: recentPosts } = await supabase
+    const { data: recentPosts } = await supabaseServer
       .from('posts')
       .select(`
         *,
@@ -27,7 +26,7 @@ export async function GET(req: NextRequest) {
       .limit(10)
 
     // Get recent users
-    const { data: recentUsers } = await supabase
+    const { data: recentUsers } = await supabaseServer
       .from('profiles')
       .select('*')
       .order('created_at', { ascending: false })
@@ -52,7 +51,10 @@ export async function GET(req: NextRequest) {
 // DELETE - admin delete post/user
 export async function DELETE(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const { type, id } = await req.json()
 
     if (!type || !id) {
@@ -60,10 +62,10 @@ export async function DELETE(req: NextRequest) {
     }
 
     if (type === 'post') {
-      const { error } = await supabase.from('posts').delete().eq('id', id)
+      const { error } = await supabaseServer.from('posts').delete().eq('id', id)
       if (error) return NextResponse.json({ error: error.message }, { status: 400 })
     } else if (type === 'user') {
-      const { error } = await supabase.auth.admin.deleteUser(id)
+      const { error } = await supabaseServer.auth.admin.deleteUser(id)
       if (error) return NextResponse.json({ error: error.message }, { status: 400 })
     }
 

@@ -1,20 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 
 export async function POST(req: NextRequest) {
   try {
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const { email } = await req.json()
     
     if (!email) {
       return NextResponse.json({ error: 'Email is required' }, { status: 400 })
     }
-
-    const supabase = createClient(supabaseUrl, serviceKey)
     
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    const { error } = await supabaseServer.auth.resetPasswordForEmail(email, {
       redirectTo: `${process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'}/reset-password`,
     })
 

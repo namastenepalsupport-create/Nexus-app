@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+import { supabaseServer, isSupabaseServerConfigured } from '@/lib/supabase-server'
 
 export async function GET(req: NextRequest) {
   try {
-    const supabase = createClient(supabaseUrl, serviceKey)
+    if (!isSupabaseServerConfigured) {
+      return NextResponse.json({ error: 'Server configuration error' }, { status: 500 })
+    }
+
     const searchParams = req.nextUrl.searchParams
     const query = searchParams.get('q')
     const type = searchParams.get('type') || 'all' // all, users, posts, hashtags
@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
 
     // If explore mode, return all posts for the explore grid
     if (explore === 'true') {
-      const { data: posts, error } = await supabase
+      const { data: posts, error } = await supabaseServer
         .from('posts')
         .select(`
           *,
@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
     const results: any = { users: [], posts: [], hashtags: [] }
 
     if (type === 'all' || type === 'users') {
-      const { data: users } = await supabase
+      const { data: users } = await supabaseServer
         .from('profiles')
         .select('*')
         .or(`username.ilike.%${query}%,bio.ilike.%${query}%,full_name.ilike.%${query}%`)
@@ -52,7 +52,7 @@ export async function GET(req: NextRequest) {
     }
 
     if (type === 'all' || type === 'posts') {
-      const { data: posts } = await supabase
+      const { data: posts } = await supabaseServer
         .from('posts')
         .select(`
           *,
@@ -70,7 +70,7 @@ export async function GET(req: NextRequest) {
     }
 
     if (type === 'all' || type === 'hashtags') {
-      const { data: posts } = await supabase
+      const { data: posts } = await supabaseServer
         .from('posts')
         .select('caption')
         .ilike('caption', `%#${query}%`)
