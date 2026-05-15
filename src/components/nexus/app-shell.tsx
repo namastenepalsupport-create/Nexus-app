@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useAppStore } from '@/stores/app-store'
 import { useAuthStore } from '@/stores/auth-store'
@@ -34,6 +34,67 @@ export function AppShell() {
   const { currentPage, navigateTo } = useAppStore()
   const { user, isAuthenticated, isLoading, authView, setUser, setSession, setLoading, setAuthView } = useAuthStore()
   const { callState, callType, callerName, callerProfileImage, localStream, remoteStream, answerCall, rejectCall, endCall, replaceVideoTrack } = useCall()
+
+  // Ringtone for incoming calls
+  const ringtoneRef = useRef<HTMLAudioElement | null>(null)
+
+  // Play/stop ringtone on incoming calls
+  useEffect(() => {
+    if (callState === 'incoming') {
+      if (!ringtoneRef.current) {
+        ringtoneRef.current = new Audio('/sounds/ringtone.wav')
+        ringtoneRef.current.loop = true
+      }
+      ringtoneRef.current.play().catch(() => {})
+    } else {
+      if (ringtoneRef.current) {
+        ringtoneRef.current.pause()
+        ringtoneRef.current.currentTime = 0
+        ringtoneRef.current = null
+      }
+    }
+    return () => {
+      if (ringtoneRef.current) {
+        ringtoneRef.current.pause()
+        ringtoneRef.current.currentTime = 0
+      }
+    }
+  }, [callState])
+
+  // Unread badge counts
+  const [unreadNotifications, setUnreadNotifications] = useState(0)
+  const [unreadMessages, setUnreadMessages] = useState(0)
+
+  // Fetch unread notification & message counts
+  const fetchUnreadCounts = useCallback(async () => {
+    if (!user?.id) return
+    try {
+      const notifRes = await fetch(`/api/notifications?userId=${user.id}`)
+      if (notifRes.ok) {
+        const notifData = await notifRes.json()
+        const unread = (notifData.notifications || []).filter((n: { read: boolean }) => !n.read).length
+        setUnreadNotifications(unread)
+      }
+    } catch {}
+    try {
+      const msgRes = await fetch(`/api/messages?userId=${user.id}`)
+      if (msgRes.ok) {
+        const msgData = await msgRes.json()
+        const conversations = msgData.conversations || []
+        const totalUnread = conversations.reduce((sum: number, c: { unreadCount: number }) => sum + (c.unreadCount || 0), 0)
+        setUnreadMessages(totalUnread)
+      }
+    } catch {}
+  }, [user?.id])
+
+  // Poll unread counts on mount and every 15 seconds
+  useEffect(() => {
+    if (user?.id) {
+      fetchUnreadCounts()
+      const interval = setInterval(fetchUnreadCounts, 15000)
+      return () => clearInterval(interval)
+    }
+  }, [user?.id, fetchUnreadCounts])
 
   // Initialize auth from localStorage
   useEffect(() => {
@@ -173,9 +234,19 @@ export function AppShell() {
                 <>
                   <button onClick={() => navigateTo('notifications')} className="relative p-1.5 hover:bg-accent rounded-full transition-colors">
                     <HeartIcon className="w-5 h-5" />
+                    {unreadNotifications > 0 && (
+                      <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center px-1">
+                        {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                      </span>
+                    )}
                   </button>
                   <button onClick={() => navigateTo('messages')} className="relative p-1.5 hover:bg-accent rounded-full transition-colors">
                     <MessageIcon className="w-5 h-5" />
+                    {unreadMessages > 0 && (
+                      <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center px-1">
+                        {unreadMessages > 99 ? '99+' : unreadMessages}
+                      </span>
+                    )}
                   </button>
                 </>
               )}

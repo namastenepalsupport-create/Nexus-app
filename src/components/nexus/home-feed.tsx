@@ -1601,6 +1601,7 @@ export function HomeFeed() {
   const observerRef = useRef<IntersectionObserver | null>(null)
   const loadMoreRef = useRef<HTMLDivElement | null>(null)
   const touchStartY = useRef<number | null>(null)
+  const likingPostRef = useRef<Set<string>>(new Set())
   const [pullDistance, setPullDistance] = useState(0)
 
   const handleOpenStory = useCallback((groups: StoryGroup[], index: number) => {
@@ -1716,6 +1717,10 @@ export function HomeFeed() {
       setAuthView('login')
       return
     }
+    // Prevent duplicate like requests
+    if (likingPostRef.current.has(postId)) return
+    likingPostRef.current.add(postId)
+
     // Optimistic update
     setPosts(prev => prev.map(p =>
       p.id === postId
@@ -1735,6 +1740,11 @@ export function HomeFeed() {
           ? { ...p, is_liked: isLiked, likes_count: isLiked ? p.likes_count + 1 : p.likes_count - 1 }
           : p
       ))
+    } finally {
+      // Small delay before allowing another like on this post
+      setTimeout(() => {
+        likingPostRef.current.delete(postId)
+      }, 1000)
     }
   }
 

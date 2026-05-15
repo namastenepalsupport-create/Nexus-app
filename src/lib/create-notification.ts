@@ -30,17 +30,23 @@ export async function createNotification({
   const supabase = createClient(supabaseUrl, serviceKey)
 
   // Deduplication: check for an existing notification with the same
-  // user_id + actor_id + type within the last 24 hours
+  // user_id + actor_id + type (+ reference_id for like/comment) within the last 24 hours
   const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
 
-  const { data: existing } = await supabase
+  let query = supabase
     .from('notifications')
     .select('id')
     .eq('user_id', user_id)
     .eq('actor_id', actor_id)
     .eq('type', type)
     .gte('created_at', twentyFourHoursAgo)
-    .maybeSingle()
+
+  // For like/comment, also deduplicate by reference_id (specific post)
+  if ((type === 'like' || type === 'comment') && reference_id) {
+    query = query.eq('reference_id', reference_id)
+  }
+
+  const { data: existing } = await query.maybeSingle()
 
   if (existing) {
     // Update existing notification instead of creating a duplicate

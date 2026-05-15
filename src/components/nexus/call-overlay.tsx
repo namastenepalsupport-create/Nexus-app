@@ -40,6 +40,7 @@ export function CallOverlay({
   const remoteVideoRef = useRef<HTMLVideoElement>(null)
   const localVideoRef = useRef<HTMLVideoElement>(null)
   const remoteAudioRef = useRef<HTMLAudioElement>(null)
+  const callingSoundRef = useRef<HTMLAudioElement | null>(null)
   const [callDuration, setCallDuration] = useState(0)
   const [isMuted, setIsMuted] = useState(false)
   const [isSpeakerOn, setIsSpeakerOn] = useState(true)
@@ -90,6 +91,29 @@ export function CallOverlay({
       setOutgoingDuration(prev => prev + 1)
     }, 1000)
     return () => clearInterval(interval)
+  }, [callState])
+
+  // Play/stop calling sound on outgoing calls
+  useEffect(() => {
+    if (callState === 'outgoing') {
+      if (!callingSoundRef.current) {
+        callingSoundRef.current = new Audio('/sounds/calling.wav')
+        callingSoundRef.current.loop = true
+      }
+      callingSoundRef.current.play().catch(() => {})
+    } else {
+      if (callingSoundRef.current) {
+        callingSoundRef.current.pause()
+        callingSoundRef.current.currentTime = 0
+        callingSoundRef.current = null
+      }
+    }
+    return () => {
+      if (callingSoundRef.current) {
+        callingSoundRef.current.pause()
+        callingSoundRef.current.currentTime = 0
+      }
+    }
   }, [callState])
 
   // Reset controls when call state changes
